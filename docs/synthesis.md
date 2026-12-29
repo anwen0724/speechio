@@ -1,5 +1,7 @@
 # 让文本发声
 
+以下示例使用 [SpeechIO 0.5.0 开发版](../README.md#使用开发版)的合成和音色接口，不能直接用于 PyPI 上的 0.4.0。
+
 安装带 `voxcpm` 的 SpeechIO，准备 [OpenBMB/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的本地模型。保留原始说明、许可证和同一版本的文件。至少需要 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`model.safetensors`、`audiovae.pth`。使用本地分词器和模型库，不运行目录中的脚本。模型和素材只选可信来源。若准备时报告 `ConfigurationError`，即使文件齐全，也应检查权重是否完整且与配置匹配。修复原目录后，处于 `IDLE` 的实例可以重新 `prepare()`。
 
 ```python

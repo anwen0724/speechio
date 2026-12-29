@@ -1,5 +1,7 @@
 # 选择本地模型并管理实例
 
+以下接口对应 [SpeechIO 0.5.0 开发版](../README.md#使用开发版)。使用 0.4.0 时请查阅 [PyPI 上的对应版本说明](https://pypi.org/project/speechio/0.4.0/)。
+
 公共入口从 `speechio` 导入，异常从 `speechio.errors` 导入。音频、转写、合成和音色数据分别见 [Audio](../README.md#读取和保存音频)、[识别](recognition.md)、[合成与音色](synthesis.md)。
 
 ## 在任务间传递完整音频

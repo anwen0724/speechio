@@ -1,5 +1,7 @@
 # 从本地录音取得正文
 
+以下示例使用 [SpeechIO 0.5.0 开发版](../README.md#使用开发版)的识别接口，不能直接用于 PyPI 上的 0.4.0。
+
 安装带 `sensevoice` 可选依赖的 SpeechIO，在应用目录准备 [iic/SenseVoiceSmall](https://modelscope.cn/models/iic/SenseVoiceSmall) 的模型文件。下例假设保存在 `.runtime/models/SenseVoiceSmall`。目录中须有 `config.yaml`、`model.pt`、`am.mvn`、`chn_jpn_yue_eng_ko_spectok.bpe.model`，保留下载包的许可和说明。只加载自己信任的模型文件。库不下载缺失文件。
 
 ```python

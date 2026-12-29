@@ -1,14 +1,46 @@
 # SpeechIO
 
-SpeechIO 0.5.0 是面向 Python 应用的语音处理 SDK。用本地 SenseVoiceSmall 把录音转成文本，用本地 VoxCPM2 朗读、设计声音或根据参考录音配音。可以只用音频读写，也可以在同一进程中组合使用。无需先启动界面或部署服务。
+SpeechIO 是面向 Python 应用的语音处理 SDK，提供音频读写、语音识别、语音合成和音色创建。可以直接在应用进程中调用，无需启动界面或部署服务。
 
-**在本机转写、配音和管理音色**：安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，准备[本地模型](docs/local-models.md)，在 Windows 双击仓库根目录的 [playground.bat](playground.bat)。应用会打开浏览器，不需要先打包 SDK。
+**版本提示：** [PyPI 已发布版为 0.4.0](https://pypi.org/project/speechio/0.4.0/)。本仓库正在开发 **0.5.0**，尚未发布。两个版本的接口不同，本文的 Python 示例、模型可选项和 Playground 均对应 0.5.0。
 
-[运行 Playground](#运行-playground) · [安装 SDK](#安装到自己的项目) · [Python 示例](#运行示例) · [开发与检查](#本地开发) · [专项验证](#专项验证) · [构建发行](#构建与发行验证)
+[从 PyPI 安装](#从-pypi-安装) · [使用开发版](#使用开发版) · [运行 Playground](#运行-playground) · [Python 示例](#运行示例) · [开发与检查](#本地开发) · [专项验证](#专项验证) · [构建发行](#构建与发行验证)
+
+## 从 PyPI 安装
+
+[PyPI](https://pypi.org/project/speechio/) 是 SpeechIO 的正式发布渠道。在你的 Python 项目环境中安装已发布版：
+
+```sh
+python -m pip install speechio
+python -m pip show speechio
+```
+
+如果显示 `Version: 0.4.0`，请按 [0.4.0 使用说明](https://pypi.org/project/speechio/0.4.0/#description) 调用。现在要运行下面的示例，请直接[使用开发版](#使用开发版)。
+
+**0.5.0 发布后**，可按需选择以下一条命令。这里指定版本号，避免误装旧版。
+
+```sh
+python -m pip install "speechio==0.5.0"                       # 基础音频处理
+python -m pip install "speechio[sensevoice]==0.5.0"           # 语音识别
+python -m pip install "speechio[voxcpm]==0.5.0"              # 语音合成与音色创建
+python -m pip install "speechio[sensevoice,voxcpm]==0.5.0"   # 两项模型能力
+```
+
+## 使用开发版
+
+使用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在本仓库根目录执行 `uv sync --locked`，即可使用当前源码。开发版通过 SenseVoiceSmall 转写录音，通过 VoxCPM2 朗读、设计声音或根据参考录音配音。请另行准备[本地模型](docs/local-models.md)，SDK 不下载权重。
+
+如果要在另一个本地 uv 项目中联调，在**那个项目**的根目录执行以下命令，把路径换成 SpeechIO 仓库的实际位置：
+
+```powershell
+uv add --editable "../speechio[sensevoice,voxcpm]"
+```
+
+只使用一个模型时保留对应的可选项。VoxCPM 上游依赖 FunASR、Gradio 等库，但合成不需要识别模型或界面。需要离线安装或验收构建产物时，见[本地 Wheel 安装](#本地-wheel-安装)。
 
 ## 运行 Playground
 
-下文的仓库命令使用 PowerShell，从仓库根目录执行。使用 Python 3.12（本项目 3.12.14）和 uv（已验证 0.12.15）。首次启动会按锁文件准备环境，可能下载数 GB 依赖。模型需另行准备，启动器不会下载权重。
+在 Windows 上双击仓库根目录的 [playground.bat](playground.bat)，即可打开浏览器转写、配音和管理音色。首次启动会按锁文件准备环境，可能下载数 GB 依赖，无需手动打包 SDK。下文的仓库命令使用 PowerShell，从仓库根目录执行。已验证 Python 3.12.14 和 uv 0.12.15。
 
 | 任务 | 模型目录 |
 | --- | --- |
@@ -50,25 +82,6 @@ uv run --locked -m apps.playground --help
 “查看 Python 示例”可复制对应操作的调用代码。独立执行前准备示例所需的同名录音或导出的音色文件，核对本地模型目录和输出路径。刷新或关闭页面会清空草稿、临时音色与生成记录，不会取消已受理的任务。先下载要保留的音频。
 
 保存的音色和样音默认位于项目的 `.runtime/playground-data/`，可用 `--data` 指定私有目录。交换单项音色请使用“更多操作 → 导出 .siov”；音色文件不含样音，导入时可选生成。音色数据能复现声音，带参考文本时包含原文，未加密。仅在可信个人电脑本机使用，限制目录和导出文件的访问，不转发端口。
-
-## 安装到自己的项目
-
-使用 Python 3.12，在独立虚拟环境中安装本地 Wheel。尚未发布到包索引；没有 Wheel 时按[构建与发行验证](#构建与发行验证)构建。以下安装命令**按需选择一条**，把路径换成发行包的实际位置。
-
-```sh
-python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl"
-python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[sensevoice]"
-python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[voxcpm]"
-python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[sensevoice,voxcpm]"
-```
-
-第一条只安装基础能力，后面依次是识别、合成与音色、两者一起。安装依赖可能需要网络和数 GB 磁盘空间。运行时从指定目录加载本地文件，权重不打包，SDK 不代为下载。VoxCPM 上游本身声明了 FunASR、Gradio 等依赖，但无需准备识别模型或启动界面才能合成。
-
-如果另一个本地 uv 项目需要跟着 SDK 源码联调，也可以在**那个项目**的根目录添加可编辑路径依赖。按需要指定可选项，路径换成 SpeechIO 仓库根目录：
-
-```powershell
-uv add --editable "../speechio[sensevoice,voxcpm]"
-```
 
 ## 第一次转写和配音
 
@@ -232,6 +245,17 @@ uv run --locked python tools/verify_package.py --wheelhouse artifacts/wheels
 [发行验证](tools/verify_package.py)从源码包构建 Wheel，检查内容和依赖声明，再用独立环境的 pip 离线安装基础包，核对依赖、导入位置及类型标记。默认先下载基础依赖 Wheel；`--wheelhouse` 只替代这一步。需要 Python 提供 `venv` 和 `ensurepip`。临时目录不可写时先检查权限和占用。
 
 成功后 `dist/` 包含源码包 `speechio-0.5.0.tar.gz` 和标准 Python 安装包 `speechio-0.5.0-py3-none-any.whl`。上述命令都不发布。
+
+### 本地 Wheel 安装
+
+已有本地构建产物时，可以在目标项目的独立环境中按需选择一条命令，替换为实际文件路径。仅有 SpeechIO 的 Wheel 不足以离线安装：还需备齐所选依赖及其间接依赖的 Wheel，并在命令中加上 `--no-index --find-links 依赖包目录`。
+
+```sh
+python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl"
+python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[sensevoice]"
+python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[voxcpm]"
+python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[sensevoice,voxcpm]"
+```
 
 ### 独立验收模型可选项
 
