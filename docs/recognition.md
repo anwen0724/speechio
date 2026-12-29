@@ -44,8 +44,8 @@ for unit in first.timestamps or ():
 
 请求时间时，`time_unit="token"` 表示时间粒度，起止数值的单位是毫秒。`time_source` 区分模型对齐（`SenseVoiceSmall CTC`）与全零输入判断（`digital silence`）。保存全文直接使用 `result.text`，拼接识别单元可能丢失空格。模型未提供正文所需的时间对应关系时抛出 `ResultError`，不以空序列代替。
 
-可运行 [examples/recognize.py](../examples/recognize.py)。在安装识别依赖的环境中执行：
+可运行 [examples/recognize.py](../examples/recognize.py)。在仓库根目录执行：
 
 ```sh
-python examples/recognize.py .runtime/models/SenseVoiceSmall speech.wav --timestamps
+uv run --locked python examples/recognize.py .runtime/models/SenseVoiceSmall speech.wav --timestamps
 ```

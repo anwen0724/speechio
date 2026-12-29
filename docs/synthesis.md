@@ -75,6 +75,6 @@ synthesize("岸边的灯亮了。", model=model, voice=loaded).save("next.wav")
 可运行示例（会写入输出目录）：
 
 ```sh
-python examples/synthesize.py .runtime/models/VoxCPM2 artifacts/read
-python examples/voice.py .runtime/models/VoxCPM2 artifacts/narration
+uv run --locked python examples/synthesize.py .runtime/models/VoxCPM2 artifacts/read
+uv run --locked python examples/voice.py .runtime/models/VoxCPM2 artifacts/narration
 ```
