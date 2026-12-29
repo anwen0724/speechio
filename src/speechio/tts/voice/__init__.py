@@ -1,6 +1,6 @@
 """Voice inputs and portable results."""
 
-from .contracts import VoiceClone, VoiceDesign
+from .contracts import VoiceReference
 from .data import VoiceData
 
-__all__ = ["VoiceClone", "VoiceData", "VoiceDesign"]
+__all__ = ["VoiceData", "VoiceReference"]

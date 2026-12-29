@@ -11,9 +11,8 @@ from speechio import (
     Audio,
     LocalModel,
     State,
-    VoiceClone,
     VoiceData,
-    VoiceDesign,
+    VoiceReference,
     VoxCPMOptions,
     create_voice,
     synthesize,
@@ -72,22 +71,22 @@ def main() -> None:
         reference = synthesize(
             script,
             model=speaker,
-            voice=VoiceDesign("低沉浑厚的男中音"),
+            description="低沉浑厚的男中音",
             instruction="沉稳地讲故事",
             options=VoxCPMOptions(steps=8),
         )
         check(reference, output, "design")
         check(synthesize(line, model=speaker), output, "default-after-design")
         for name, caption in (("ref", None), ("both", script)):
-            clone = VoiceClone(reference, caption)
+            clone = VoiceReference(reference, caption)
             result = synthesize(
                 "海风吹过灯塔, 渔船回来了。",
                 model=speaker,
-                voice=clone,
+                reference=clone,
                 instruction="平静地说" if caption is None else None,
             )
             check(result, output, name)
-            data = create_voice(clone, model=speaker)
+            data = create_voice(model=speaker, reference=clone)
             data.save(output / f"{name}.siov")
     if speaker.state != State.CLOSED or original.data != (output / "plain.wav").read_bytes():
         raise RuntimeError("Output or lifecycle changed unexpectedly")

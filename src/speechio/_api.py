@@ -7,7 +7,7 @@ from .asr import task as asr
 from .audio import Audio, AudioSource
 from .tts import VoxCPMOptions
 from .tts import task as tts
-from .tts.voice import VoiceClone, VoiceData, VoiceDesign
+from .tts.voice import VoiceData, VoiceReference
 from .tts.voice import task as voices
 
 
@@ -30,17 +30,24 @@ def synthesize(
     text: str,
     *,
     model: LocalModel | Instance,
-    voice: VoiceClone | VoiceDesign | VoiceData | None = None,
+    voice: VoiceData | None = None,
+    reference: VoiceReference | None = None,
+    description: str | None = None,
     instruction: str | None = None,
     options: VoxCPMOptions | None = None,
 ) -> Audio:
     """Speak one complete text, optionally selecting a voice and an expression."""
     with using(model) as instance:
-        return tts.run(instance, text, voice, instruction, options)
+        return tts.run(instance, text, voice, reference, description, instruction, options)
 
 
 @model_boundary
-def create_voice(voice: VoiceClone, *, model: LocalModel | Instance) -> VoiceData:
-    """Extract portable voice features from a reference, with or without its text."""
+def create_voice(
+    *,
+    model: LocalModel | Instance,
+    reference: VoiceReference | None = None,
+    description: str | None = None,
+) -> VoiceData:
+    """Create reusable data from conditions supported by the selected model."""
     with using(model) as instance:
-        return voices.create(instance, voice)
+        return voices.create(instance, reference, description)

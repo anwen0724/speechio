@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from speechio import LocalModel, State, VoiceDesign, VoxCPMOptions, support, synthesize
+from speechio import LocalModel, State, VoxCPMOptions, support, synthesize
 from speechio.errors import ClosedError, ExecutionError, InputError, ResultError, UnsupportedError
 
 MODEL = "OpenBMB/VoxCPM2"
@@ -31,7 +31,7 @@ def test_each_request_has_its_own_controls_and_audio(tmp_path: Path, speaker) ->
         first = synthesize(
             "First\nline",
             model=instance,
-            voice=VoiceDesign(" warm\n voice "),
+            description=" warm\n voice ",
             instruction="  very\tquiet ",
             options=VoxCPMOptions(steps=4),
         )
@@ -68,19 +68,19 @@ def test_static_limits_precede_loading(tmp_path: Path, speaker) -> None:
             ("<|", "ok"),
         ]:
             with pytest.raises(InputError):
-                synthesize(text, voice=VoiceDesign(description), model=instance)
+                synthesize(text, description=description, model=instance)
             assert instance.state is State.IDLE
     assert not speaker.requests
 
 
 def test_count_tokens_after_composing_controls(tmp_path: Path, speaker) -> None:
     with LocalModel(MODEL, tmp_path).open() as instance:
-        synthesize("a" * 1997, voice=VoiceDesign("b"), model=instance)
+        synthesize("a" * 1997, description="b", model=instance)
         with pytest.raises(InputError):
-            synthesize("a" * 1998, voice=VoiceDesign("b"), model=instance)
+            synthesize("a" * 1998, description="b", model=instance)
         # Real token counts need not equal character counts.
         speaker.text_tokenizer = lambda value: ["word"]
-        synthesize("a" * 8189, voice=VoiceDesign("b"), model=instance)
+        synthesize("a" * 8189, description="b", model=instance)
         assert len(speaker.requests[-1]["target_text"]) == 8192
         assert len(speaker.requests) == 2
 

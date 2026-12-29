@@ -57,12 +57,12 @@ def allowed(source: str, target: str) -> bool:
         return True
     if src in {"errors", "_files"}:
         return False
-    if src == "tts.voice.data":
+    if src in {"tts.voice.data", "tts._text"}:
         return False
     if src == "tts.voice.contracts":
-        return dst in {"tts.voice.data", "audio"}
+        return dst in {"tts.voice.data", "audio", "tts._text"}
     if src == "tts.contracts":
-        return dst == "tts.voice.contracts"
+        return dst in {"tts.voice.contracts", "tts._text"}
     if owner(dst) == owner(src):
         if src == "_runtime.lifecycle":
             return dst == "_runtime.contracts"
@@ -169,8 +169,11 @@ print('SPEECHIO_PROBE_COMPLETE')
         ("tts.voice.data", "tts._text", False),
         ("tts.voice.task", "tts.task", False),
         ("tts.contracts", "tts.voice.contracts", True),
+        ("tts.contracts", "tts._text", True),
         ("tts.contracts", "tts.voice.task", False),
         ("tts.voice.contracts", "tts.voice.data", True),
+        ("tts.voice.contracts", "tts._text", True),
+        ("tts._text", "tts.voice.task", False),
         ("tts.voice.contracts", "tts.voice.task", False),
         ("tts.voice.task", "tts.contracts", False),
         ("_adapters.voxcpm", "tts.contracts", True),

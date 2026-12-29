@@ -10,7 +10,7 @@ from weakref import ref
 import numpy as np
 import pytest
 
-from speechio import Audio, LocalModel, State, VoiceClone, create_voice, recognize, synthesize
+from speechio import Audio, LocalModel, State, VoiceReference, create_voice, recognize, synthesize
 from speechio._adapters import sensevoice, voxcpm
 from speechio.errors import ConfigurationError, ExecutionError, InputError, SpeechIOError
 
@@ -56,7 +56,7 @@ def test_retained_error_releases_model(
         elif asr:
             recognize(audio, model=model)
         elif operation == "create":
-            create_voice(VoiceClone(audio), model=model)
+            create_voice(model=model, reference=VoiceReference(audio))
         else:
             synthesize("x" * (2001 if operation == "limit" else 4), model=model)
 

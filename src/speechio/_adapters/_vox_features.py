@@ -7,9 +7,16 @@ from typing import Any, TypeGuard
 import numpy as np
 from numpy.typing import NDArray
 
-from ..errors import CompatibilityError, DependencyError, ExecutionError, InputError, ResultError
+from ..errors import (
+    CompatibilityError,
+    DependencyError,
+    ExecutionError,
+    InputError,
+    ResultError,
+    UnsupportedError,
+)
 from ..tts.voice import data
-from ..tts.voice.contracts import Reference, VoiceData, VoiceSupport
+from ..tts.voice.contracts import Reference, VoiceData, VoiceReference, VoiceSupport
 
 type Cache = dict[str, Any]
 type Arrays = dict[str, NDArray[Any]]
@@ -18,8 +25,8 @@ _REFERENCE = {"ref_audio_feat"}
 _WITH_TEXT = _REFERENCE | {"audio_feat", "prompt_text"}
 
 
-def check_text(text: str) -> None:
-    if not text.strip() or len(text) > 8192 or "<|" in text or "\0" in text:
+def check_text(text: str, *, reserve: int = 0) -> None:
+    if not text.strip() or len(text) + reserve > 8192 or "<|" in text or "\0" in text:
         raise InputError("VoxCPM2: check text length or reserved control markers")
     try:
         text.encode("utf-8")
@@ -27,9 +34,58 @@ def check_text(text: str) -> None:
         raise InputError("VoxCPM2: invalid Unicode text") from None
 
 
+def control_prefix(description: str | None, instruction: str | None) -> str:
+    controls = [c for c in (description, instruction) if c is not None]
+    return f"({', '.join(controls)})" if controls else ""
+
+
 class _VoxVoice(VoiceSupport):
     __slots__ = ()
     check_reference = staticmethod(check_text)
+
+    def accepts_codec(self, codec: str) -> bool:
+        return codec in (self.reference_codec, self.with_text_codec)
+
+    def created_codec(self, reference: VoiceReference | None, description: str | None) -> str:
+        if reference is None or description is not None:
+            raise ResultError("VoxCPM2: invalid creation conditions")
+        return self.clone_codec(reference.text is not None)
+
+    def clone_codec(self, with_text: bool) -> str:
+        codec = self.with_text_codec if with_text else self.reference_codec
+        if codec is None:
+            raise ResultError("VoxCPM2: missing feature format")
+        return codec
+
+    def check_combination(
+        self,
+        model_id: str,
+        *,
+        creating: bool,
+        voice: VoiceData | None,
+        reference: VoiceReference | None,
+        description: str | None,
+        instruction: str | None,
+    ) -> None:
+        if voice is not None and reference is not None:
+            raise UnsupportedError(f"{model_id}: cannot combine voice and reference")
+        if description is not None and (reference is not None or voice is not None):
+            source = "reference" if reference is not None else "voice data"
+            raise UnsupportedError(f"{model_id}: cannot combine {source} and description")
+        with_text = (reference is not None and reference.text is not None) or (
+            voice is not None and voice.codec == self.with_text_codec
+        )
+        if with_text and instruction is not None and not self.instruction_with_text:
+            raise UnsupportedError(f"{model_id}: cannot combine reference text and instruction")
+        for control in (description, instruction):
+            if control is not None and ("(" in control or ")" in control):
+                raise InputError(
+                    f"{model_id}: omit parentheses in voice description and instruction"
+                )
+        prefix = control_prefix(description, instruction)
+        if prefix:
+            # Even the shortest valid target needs one character after the controls.
+            check_text(prefix, reserve=1)
 
 
 VOICE = _VoxVoice(
@@ -113,7 +169,7 @@ def pack(model_id: str, arrays: Arrays) -> VoiceData:
     # memory, not the logical axis order of a strided NumPy view.
     dense = {key: np.ascontiguousarray(value) for key, value in arrays.items()}
     payload = import_module("safetensors.numpy").save(dense)
-    codec = VOICE.with_text_codec if "prompt_text" in arrays else VOICE.reference_codec
+    codec = VOICE.clone_codec("prompt_text" in arrays)
     return data.pack(model_id, codec, payload)
 
 

@@ -16,23 +16,28 @@ from ..errors import (
     InputError,
     ResultError,
     SpeechIOError,
+    UnsupportedError,
 )
-from ..tts.contracts import SynthesisSupport, VoxCPMOptions
-from ..tts.voice.contracts import PreparedVoice, Reference, VoiceData
+from ..tts.contracts import SynthesisSupport, Target, VoxCPMOptions
+from ..tts.voice.contracts import Reference, VoiceData
 from . import _vox_features as features
 
 
 class _VoxSynthesis(SynthesisSupport):
     __slots__ = ()
 
+    def check_options(self, model_id: str, options: VoxCPMOptions) -> None:
+        if type(options) is not VoxCPMOptions or self.steps is None:
+            raise UnsupportedError(f"{model_id}: expected VoxCPMOptions")
+        low, high = self.steps
+        if type(options.steps) is not int or not low <= options.steps <= high:
+            raise InputError(f"{model_id}: expected {low}-{high} synthesis steps")
+
     @staticmethod
-    def prepare_target(text: str, description: str | None, instruction: str | None) -> str:
-        controls = [c for c in (description, instruction) if c is not None]
-        if any("(" in c or ")" in c for c in controls):
-            raise InputError("VoxCPM2: omit parentheses in voice description and instruction")
-        target = f"({', '.join(controls)}){text}" if controls else text
+    def prepare_target(text: str, description: str | None, instruction: str | None) -> Target:
+        target = features.control_prefix(description, instruction) + text
         features.check_text(target)
-        return target
+        return Target(target)
 
 
 _SYNTHESIS = _VoxSynthesis(48000, True, features.MAX_TEXT_TOKENS, (4, 20), VoxCPMOptions().steps)
@@ -114,7 +119,9 @@ def _is_tuple(value: object) -> TypeGuard[tuple[Any, ...]]:
     return isinstance(value, tuple)
 
 
-def _generate(model: Any, target: str, voice: PreparedVoice, steps: int) -> NDArray[np.float32]:
+def _generate(
+    model: Any, target: str, voice: Reference | VoiceData | None, steps: int
+) -> NDArray[np.float32]:
     size = len(model.text_tokenizer(target))
     if not 1 <= size <= _SYNTHESIS.max_tokens:
         raise InputError(f"{_LOCAL}: expected 1-{_SYNTHESIS.max_tokens} target tokens")
@@ -171,7 +178,9 @@ class VoxCPM:
                 f"{_LOCAL}: check weights and {settings.device} resources ({type(exc).__name__})"
             ) from None
 
-    def create_voice(self, reference: Reference) -> VoiceData:
+    def create_voice(self, *, reference: Reference | None, description: str | None) -> VoiceData:
+        if reference is None or description is not None:
+            raise ResultError(f"{_LOCAL}: invalid creation conditions")
         try:
             _, arrays = features.extract(self._model, reference)
             return features.pack(SUPPORT.model_id, arrays)
@@ -184,12 +193,19 @@ class VoxCPM:
 
     def synthesize(
         self,
-        target: str,
-        voice: PreparedVoice,
+        target: Target,
+        *,
+        voice: VoiceData | None,
+        reference: Reference | None,
         options: VoxCPMOptions | None,
     ) -> NDArray[np.float32]:
         try:
-            return _generate(self._model, target, voice, (options or VoxCPMOptions()).steps)
+            return _generate(
+                self._model,
+                target.text,
+                reference if reference is not None else voice,
+                (options or VoxCPMOptions()).steps,
+            )
         except SpeechIOError:
             raise
         except Exception as exc:

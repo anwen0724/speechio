@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from ._runtime.lifecycle import Instance, State
     from .asr import Recognition, TimeSpan
     from .tts import VoxCPMOptions
-    from .tts.voice import VoiceClone, VoiceData, VoiceDesign
+    from .tts.voice import VoiceData, VoiceReference
 
 __all__ = [
     "Audio",
@@ -23,9 +23,8 @@ __all__ = [
     "SpeechIOError",
     "State",
     "TimeSpan",
-    "VoiceClone",
     "VoiceData",
-    "VoiceDesign",
+    "VoiceReference",
     "VoxCPMOptions",
     "create_voice",
     "list_models",
@@ -53,7 +52,7 @@ def __getattr__(name: str) -> object:
         from . import asr
 
         return getattr(asr, name)
-    if name in {"VoiceClone", "VoiceData", "VoiceDesign"}:
+    if name in {"VoiceData", "VoiceReference"}:
         from .tts import voice
 
         return getattr(voice, name)

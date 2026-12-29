@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from speechio import Audio, LocalModel, VoiceClone, create_voice, recognize, synthesize
+from speechio import Audio, LocalModel, VoiceReference, create_voice, recognize, synthesize
 from speechio._adapters import sensevoice
 from speechio.audio.adapt import mono_samples
 from speechio.errors import DependencyError, ExecutionError, InputError
@@ -204,17 +204,17 @@ def test_task_boundaries_and_independent_results(
             with pytest.raises(InputError):
                 recognize(source, model=asr)
             with pytest.raises(InputError):
-                create_voice(VoiceClone(source), model=tts)
+                create_voice(model=tts, reference=VoiceReference(source))
             with pytest.raises(InputError):
-                synthesize("text", model=tts, voice=VoiceClone(source))
+                synthesize("text", model=tts, reference=VoiceReference(source))
         assert not seen and not speaker.requests and not speaker.references
         assert recognize(audio, model=asr, mix_down=True).text == "ok"
         with pytest.raises(InputError):
-            create_voice(VoiceClone(audio), model=tts)
+            create_voice(model=tts, reference=VoiceReference(audio))
         assert not speaker.references
-        voice = VoiceClone(audio, mix_down=True)
-        create_voice(voice, model=tts)
-        first = synthesize("text", model=tts, voice=voice)
+        voice = VoiceReference(audio, mix_down=True)
+        create_voice(model=tts, reference=voice)
+        first = synthesize("text", model=tts, reference=voice)
         assert len(seen) == 1 and len(speaker.references) == 2
         for signal in [seen[0], *(ref.samples()[:, 0] for ref in speaker.references)]:
             assert signal.shape == (16000,)
@@ -222,7 +222,7 @@ def test_task_boundaries_and_independent_results(
         with pytest.raises(InputError):
             recognize(audio, model=asr)
         with pytest.raises(InputError):
-            synthesize("text", model=tts, voice=VoiceClone(audio))
+            synthesize("text", model=tts, reference=VoiceReference(audio))
         assert len(seen) == 1 and len(speaker.references) == 2
         delivered = first.data
         recognize(first, model=asr)

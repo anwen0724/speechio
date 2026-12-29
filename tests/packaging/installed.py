@@ -5,11 +5,12 @@ import sys
 import wave
 from importlib.metadata import distribution
 from pathlib import Path
+from zlib import crc32
 
 import numpy as np
 
 import speechio
-from speechio.errors import DependencyError
+from speechio.errors import DependencyError, UnsupportedError
 from speechio.tts import voice as tts_voice
 
 dist = distribution("speechio")
@@ -21,7 +22,9 @@ module = Path(speechio.__file__).resolve()
 assert module.is_relative_to(Path(sys.prefix).resolve()), f"Imported outside consumer: {module}"
 assert module.with_name("py.typed").is_file(), "Missing PEP 561 type marker"
 
-for name in ("VoiceClone", "VoiceData", "VoiceDesign"):
+for name in ("VoiceClone", "VoiceDesign"):
+    assert not hasattr(speechio, name) and not hasattr(tts_voice, name)
+for name in ("VoiceData", "VoiceReference"):
     assert getattr(tts_voice, name) is getattr(speechio, name)
 assert "speechio.tts.task" not in sys.modules and "speechio.tts.voice.task" not in sys.modules
 
@@ -60,9 +63,29 @@ tts = speechio.LocalModel("OpenBMB/VoxCPM2", Path.cwd())
 assert speechio.support(tts.model_id).synthesis is not None
 voice = speechio.support(tts.model_id).voice
 assert voice is not None and voice.design and "design" not in voice.creation
+# The base install handles the v1 envelope without decoding the opaque feature payload.
+for codec in ("vox2-ref-1", "vox2-ref-text-1"):
+    body = b"SIOV\x01OpenBMB/VoxCPM2\x00" + codec.encode() + b"\x00opaque"
+    envelope = body + crc32(body).to_bytes(4, "little")
+    saved = Path(codec + ".siov")
+    speechio.VoiceData(envelope).save(saved)
+    restored = speechio.VoiceData(saved)
+    assert restored.data == envelope and restored.codec == codec
+    speechio.support(tts.model_id).check_synthesis(voice=restored)
+
+missing = speechio.VoiceReference("unread.wav")
+for info in (next(m for m in models if m.model_id == tts.model_id), speechio.support(tts.model_id)):
+    info.check_synthesis(reference=missing, instruction="slow")
+    info.check_voice_creation(reference=missing)
+    try:
+        info.check_synthesis(reference=missing, description="warm", instruction="slow")
+    except UnsupportedError as error:
+        assert "description" in str(error)
+    else:
+        raise AssertionError("Unsupported combination accepted")
 reference = speechio.Audio.from_samples(np.full(48000, 0.1), 48000)
 try:
-    speechio.create_voice(speechio.VoiceClone(reference), model=tts)
+    speechio.create_voice(model=tts, reference=speechio.VoiceReference(reference))
 except DependencyError as error:
     assert tts.model_id in str(error) and "local" in str(error) and "soxr" in str(error)
 else:

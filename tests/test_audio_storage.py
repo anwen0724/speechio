@@ -8,7 +8,7 @@ from threading import Event
 import numpy as np
 import pytest
 
-from speechio import Audio, LocalModel, VoiceClone, create_voice
+from speechio import Audio, LocalModel, VoiceReference, create_voice
 from speechio.errors import StorageError
 
 
@@ -18,8 +18,8 @@ def outputs(request, tmp_path: Path, speaker):
         return Audio.from_samples(np.ones(8), 8000), Audio.from_samples(np.zeros(8), 16000)
     first = Audio.from_samples(np.ones(2560), 16000)
     model = LocalModel("OpenBMB/VoxCPM2", tmp_path)
-    return create_voice(VoiceClone(first), model=model), create_voice(
-        VoiceClone(first, "test"), model=model
+    return create_voice(model=model, reference=VoiceReference(first)), create_voice(
+        model=model, reference=VoiceReference(first, "test")
     )
 
 
