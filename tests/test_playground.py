@@ -81,7 +81,8 @@ def demo_imports(source: str) -> set[str]:
 
 
 def test_demo_only_imports_public_api() -> None:
-    files = list(Path(playground.__file__).parent.rglob("*.py"))
+    root = Path(playground.__file__).parent
+    files = [p for p in root.rglob("*.py") if not p.is_relative_to(root / "tests")]
     assert files
     for path in [*files, *Path("examples").rglob("*.py")]:
         assert not demo_imports(path.read_text(encoding="utf-8")), path
@@ -152,6 +153,29 @@ def test_no_queue_or_path_resolution(app, encoded: str) -> None:
     with pytest.raises(playground.FormError):
         app.run("tts", {"device": "cpu", "mode": "remote", "steps": 10})
     assert "secret" not in message(ConfigurationError("secret"))[1]
+
+
+def test_launch_opens_bound_address_only_after_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    opened: list[str] = []
+    listening: list[str] = []
+    monkeypatch.setattr(playground.webbrowser, "open", opened.append)
+    monkeypatch.setattr(
+        playground.Server, "serve_forever", lambda server: listening.append(server.host)
+    )
+    args = ["playground", "--data", str(tmp_path), "--open-browser", "--port"]
+    monkeypatch.setattr(sys, "argv", [*args, "0"])
+    playground.main()
+    assert opened == [f"http://{listening[0]}/"]
+    assert "Open the address" in capsys.readouterr().out
+
+    with playground.Server(Playground(tmp_path, "cpu", tmp_path), 0) as running:
+        monkeypatch.setattr(sys, "argv", [*args, str(running.server_port)])
+        with pytest.raises(SystemExit, match="2"):
+            playground.main()
+        assert "Try another --port" in capsys.readouterr().err
+    assert len(opened) == len(listening) == 1
 
 
 def test_http_is_loopback_only_with_fixed_routes_and_bounded_data(app, encoded: str) -> None:

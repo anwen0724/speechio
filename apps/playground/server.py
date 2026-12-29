@@ -3,6 +3,7 @@
 import argparse
 import json
 import socket
+import webbrowser
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -29,6 +30,13 @@ FILES = {
 
 class Server(ThreadingMixIn, HTTPServer):
     daemon_threads = False
+    # HTTPServer enables SO_REUSEADDR, which allows competing listeners on Windows.
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, app: Playground, port: int):
         self.app = app
@@ -151,8 +159,18 @@ def main() -> None:
     )
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--open-browser", action=argparse.BooleanOptionalAction, help="Open the local page on start"
+    )
     args = parser.parse_args()
-    with Server(Playground(args.models, args.device, args.data), args.port) as server:
-        print(f"SpeechIO Playground: http://{server.host}/  (Ctrl+C to stop)", flush=True)
+    try:
+        server = Server(Playground(args.models, args.device, args.data), args.port)
+    except (OSError, OverflowError) as exc:
+        parser.error(f"Cannot listen on 127.0.0.1:{args.port}: {exc}. Try another --port.")
+    with server:
+        url = f"http://{server.host}/"
+        print(f"SpeechIO Playground: {url}  (Ctrl+C to stop)", flush=True)
+        if args.open_browser and not webbrowser.open(url):
+            print("Open the address above in your browser.", flush=True)
         with suppress(KeyboardInterrupt):
             server.serve_forever()

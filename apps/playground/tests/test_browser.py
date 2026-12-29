@@ -1,14 +1,22 @@
-"""Check the running local Playground in Chrome without submitting any model task.
+"""Exercise the real loopback application in Chrome without submitting model tasks."""
 
-Use a separate Python environment with Playwright installed. This probe uses
-temporary, synthesized PCM data. It never sends a local path or real recording.
-"""
-
-import argparse
 import io
 import wave
 from importlib import import_module
+from pathlib import Path
+from threading import Thread
 from typing import Any
+
+import pytest
+from apps.playground.server import Server
+from apps.playground.service import Playground
+
+import speechio
+
+
+def test_app_uses_checkout() -> None:
+    repo = Path(__file__).resolve().parents[3]
+    assert Path(speechio.__file__).samefile(repo / "src/speechio/__init__.py")
 
 
 def sample(seconds: int, channels: int) -> dict[str, object]:
@@ -125,20 +133,18 @@ def verify(page: Any, port: int) -> None:
     page.wait_for_selector("#asr .filename:text-is('3.wav')")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
-    args = parser.parse_args()
-    with import_module("playwright.sync_api").sync_playwright() as api:
+def test_browser_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Keep the browser profile and Playwright artifacts in this test's sandbox.
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(name, str(tmp_path))
+    app = Playground(tmp_path / "models", "cpu", tmp_path / "data")
+    with Server(app, 0) as server, import_module("playwright.sync_api").sync_playwright() as api:
         browser = api.chromium.launch(channel="chrome")
+        thread = Thread(target=server.serve_forever)
+        thread.start()
         try:
-            verify(browser.new_page(), args.port)
+            verify(browser.new_page(), server.server_port)
         finally:
+            server.shutdown()
+            thread.join()
             browser.close()
-    print(
-        "Verified local playback, replacement, navigation, transcript handoff and Python examples"
-    )
-
-
-if __name__ == "__main__":
-    main()
