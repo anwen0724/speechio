@@ -26,7 +26,13 @@ SUPPORT = ModelSupport(
 _LOCAL = f"{SUPPORT.model_id} (local)"
 _BPE = "chn_jpn_yue_eng_ko_spectok.bpe.model"
 _IMPORT_LOCK = Lock()
-_TAG = re.compile(r"<\|([^|<>]+)\|>")
+# SenseVoice control vocabulary, not arbitrary text enclosed in <| and |>.
+_TAG = re.compile(
+    r"<\|(zh|en|yue|ja|ko|nospeech|HAPPY|SAD|ANGRY|NEUTRAL|FEARFUL|DISGUSTED|SURPRISED|"
+    r"OTHER|EMO_UNKNOWN|/?Speech|/?BGM|/?Applause|/?Laughter|Cry|Sneeze|Breath|Cough|Sing|"
+    r"Speech_Noise|GBG|Event_UNK|withitn|woitn)\|>"
+)
+_FRAMING = {"fs": 16000, "frame_length": 25, "frame_shift": 10, "lfr_m": 7, "lfr_n": 6}
 
 
 def _model_types() -> tuple[Any, Any, Any]:
@@ -74,14 +80,17 @@ def _load(settings: Settings) -> _Infer:
         if not (path / name).is_file():
             raise ConfigurationError(f"{_LOCAL}: missing {name}")
     cfg = yaml.safe_load((path / "config.yaml").read_bytes())
-    if (cfg["model"], cfg["encoder"], cfg["frontend_conf"]["fs"]) != (
-        "SenseVoiceSmall",
-        "SenseVoiceEncoderSmall",
-        16000,
-    ):
+    if cfg["model"] != "SenseVoiceSmall" or cfg["encoder"] != "SenseVoiceEncoderSmall":
         raise ConfigurationError(f"{_LOCAL}: incompatible model configuration")
+    # The minimum duration and the final CTC frame correction both depend on this geometry.
+    params = {"frame_length": 25, "frame_shift": 10, "snip_edges": True} | cfg["frontend_conf"]
+    for key, expected in _FRAMING.items():
+        if params.get(key) != expected:
+            raise ConfigurationError(f"{_LOCAL}: expected frontend {key}={expected}")
+    if params["snip_edges"] is not True:
+        raise ConfigurationError(f"{_LOCAL}: expected frontend snip_edges=True")
     vocab = tokenizer(path / _BPE)
-    features = frontend(**(cfg["frontend_conf"] | {"cmvn_file": str(path / "am.mvn")}))
+    features = frontend(**(params | {"cmvn_file": str(path / "am.mvn")}))
     model = network(
         encoder=cfg["encoder"],
         encoder_conf=cfg["encoder_conf"],
@@ -124,11 +133,17 @@ def _parse(results: object, unit: str | None, duration_ms: int) -> Recognition:
     raw = row.get("text")
     if not isinstance(raw, str) or not raw.strip():
         raise ResultError(f"{_LOCAL}: missing transcription")
-    tags = _TAG.findall(raw)
-    language = tags[0] if tags and tags[0] in _LANGUAGES[1:] else None
+    first = _TAG.match(raw.lstrip())
+    label = first.group(1) if first else None
+    language = label if label in _LANGUAGES[1:] else None
     text = _TAG.sub("", raw).strip()
-    if not text and "nospeech" not in tags:
-        raise ResultError(f"{_LOCAL}: empty response without a no-speech marker")
+    if not text:
+        if label != "nospeech":
+            raise ResultError(f"{_LOCAL}: empty response without a no-speech marker")
+        for key in ("words", "timestamp"):
+            entries = row.get(key, [])
+            if not _list(entries) or entries:
+                raise ResultError(f"{_LOCAL}: unexpected alignment for no speech")
     if unit is None:
         return Recognition(text, language, None, None, None)
     source = "SenseVoiceSmall CTC"

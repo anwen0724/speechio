@@ -1,6 +1,10 @@
 """Public behavior with a controlled inference boundary. Real models run separately."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -9,6 +13,7 @@ from speechio import Audio, LocalModel, State, TimeSpan, recognize, support
 from speechio._adapters import sensevoice
 from speechio._runtime.contracts import Settings
 from speechio.errors import (
+    BusyError,
     ClosedError,
     ConfigurationError,
     ExecutionError,
@@ -101,6 +106,187 @@ def test_invalid_selection(tmp_path: Path) -> None:
         LocalModel(MODEL, tmp_path / "absent").open()
 
 
+@pytest.mark.parametrize("option", ["language", "timestamps", "mix_down"])
+def test_option_type_errors_before_read_or_inference(
+    config: LocalModel, audio: Audio, option: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def infer(*args):
+        calls.append(args)
+        return [RESPONSE]
+
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: infer)
+    with config.open() as instance:
+        instance.prepare()
+        value = {"language": "zh", "timestamps": "token", "mix_down": True}[option]
+        for bad in (np.array([value]), np.array([value, value]), [value], 1):
+            options: dict[str, Any] = {option: bad}
+            for recording in (tmp_path / "absent.wav", audio):
+                with pytest.raises(InputError):
+                    recognize(recording, model=instance, **options)
+        assert not calls and instance.state is State.READY
+        assert recognize(audio, model=instance).text == "你好"
+
+
+def test_incompatible_frontend_rejected_before_model_construction(
+    config: LocalModel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    framing = {"fs": 16000, "frame_length": 25, "frame_shift": 10, "lfr_m": 7, "lfr_n": 6}
+    cfg = {
+        "model": "SenseVoiceSmall",
+        "encoder": "SenseVoiceEncoderSmall",
+        "frontend_conf": framing,
+    }
+    for name in ("model.pt", "am.mvn", sensevoice._BPE, "config.yaml"):
+        (tmp_path / name).touch()
+    monkeypatch.setattr(sensevoice, "version", lambda package: "1.3.1")
+    monkeypatch.setattr(
+        sensevoice, "import_module", lambda name: SimpleNamespace(safe_load=lambda _: cfg)
+    )
+    monkeypatch.setattr(sensevoice, "_model_types", lambda: (None, None, None))
+    with config.open() as instance:
+        for key, value in framing.items():
+            cfg["frontend_conf"] = framing | {key: value + 1}
+            with pytest.raises(ConfigurationError, match=key):
+                instance.prepare()
+            assert instance.state is State.IDLE
+        cfg["frontend_conf"] = framing | {"snip_edges": False}
+        with pytest.raises(ConfigurationError, match="snip_edges"):
+            instance.prepare()
+
+
+def test_duration_endpoints_and_mix_cancellation(
+    config: LocalModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: [RESPONSE])
+    with config.open() as instance:
+        for frames in (400, 480000):
+            recording = Audio.from_samples(np.ones(frames), 16000)
+            assert recognize(recording, model=instance).text == "你好"
+        stereo = Audio.from_samples(np.tile([0.5, -0.5], (400, 1)), 16000)
+        result = recognize(stereo, model=instance, timestamps="token", mix_down=True)
+        assert result.time_source == "digital silence" and result.timestamps == ()
+        assert not result.has_speech and stereo.channels == 2
+
+
+def test_failures_are_local_to_one_instance(
+    config: LocalModel,
+    audio: Audio,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(*args):
+        raise RuntimeError("private transcript")
+
+    def healthy(*args):
+        return [RESPONSE]
+
+    loads = iter((healthy, None, fail, healthy))
+
+    def load(settings):
+        infer = next(loads)
+        if infer is None:
+            raise OSError("private directory")
+        return infer
+
+    monkeypatch.setattr(sensevoice, "_load", load)
+    with config.open() as first, config.open() as other:
+        original = recognize(audio, model=first, timestamps="token")
+        with pytest.raises(ConfigurationError) as setup:
+            other.prepare()
+        assert other.state == State.IDLE
+        with pytest.raises(ExecutionError) as failure:
+            recognize(audio, model=other, language="en")
+        assert other.state == State.FAILED
+        assert "private" not in str(setup.value) + str(failure.value) + caplog.text
+        other.close()
+        assert first.state == State.READY
+        assert recognize(audio, model=first).timestamps is None
+        assert recognize(audio, model=config).text == "你好"
+    assert original.timestamps == (TimeSpan("你", 0, 90), TimeSpan("好", 120, 200))
+
+
+@pytest.mark.parametrize("stage", ["load", "infer"])
+def test_busy_and_closing_reject_before_audio_work(
+    config: LocalModel, audio: Audio, stage: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, resume = Event(), Event()
+    reads = []
+    original = Audio.samples
+
+    def samples(source):
+        reads.append(source)
+        return original(source)
+
+    def pause():
+        started.set()
+        assert resume.wait(5)
+
+    def load(settings):
+        if stage == "load":
+            pause()
+
+        def infer(*args):
+            if stage == "infer":
+                pause()
+            return [RESPONSE]
+
+        return infer
+
+    monkeypatch.setattr(Audio, "samples", samples)
+    monkeypatch.setattr(sensevoice, "_load", load)
+    with config.open() as instance, ThreadPoolExecutor() as pool:
+        first = pool.submit(recognize, audio, model=instance)
+        try:
+            assert started.wait(5)
+            before = len(reads)
+            with pytest.raises(BusyError):
+                recognize(audio, model=instance)
+            assert len(reads) == before
+            with pytest.raises(BusyError):
+                recognize(tmp_path / "absent.wav", model=instance)
+            instance.close()
+            with pytest.raises(ClosedError):
+                recognize(tmp_path / "absent.wav", model=instance)
+        finally:
+            resume.set()
+        assert first.result(timeout=5).text == "你好"
+        assert instance.state is State.CLOSED
+
+
+@pytest.mark.parametrize("close", [False, True])
+def test_recheck_after_decode(
+    config: LocalModel, audio: Audio, close: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decoding, resume = Event(), Event()
+    original = Audio.samples
+
+    def samples(source):
+        decoding.set()
+        assert resume.wait(5)
+        return original(source)
+
+    monkeypatch.setattr(Audio, "samples", samples)
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: [RESPONSE])
+    with config.open() as instance, ThreadPoolExecutor() as pool:
+        first = pool.submit(recognize, audio, model=instance)
+        try:
+            assert decoding.wait(5)
+            assert instance.state is State.IDLE
+            if close:
+                instance.close()
+                resume.set()
+                with pytest.raises(ClosedError):
+                    first.result(timeout=5)
+            else:
+                with instance.acquire(), pytest.raises(BusyError):
+                    resume.set()
+                    first.result(timeout=5)
+        finally:
+            resume.set()
+
+
 @pytest.mark.parametrize(
     "reply",
     [
@@ -109,6 +295,12 @@ def test_invalid_selection(tmp_path: Path) -> None:
         [RESPONSE, RESPONSE],
         [{"text": ""}],
         [{"text": "<|zh|>"}],
+        [{"text": "<|nospeech|>", "words": ["abc"], "timestamp": [[0, 160]]}],
+        [{"text": "<|nospeech|>", "timestamp": [[1, 5]]}],
+        [{"text": "<|nospeech|>", "words": {}}],
+        [{"text": "a b", "words": ["a", " ", "b"], "timestamp": [[0, 1], [1, 2], [2, 3]]}],
+        [dict(RESPONSE, timestamp=[[0, 90], [120, 207]])],
+        [dict(RESPONSE, timestamp=[[0, 90], [200, 205]])],
         [{"text": "你好"}],
         [dict(RESPONSE, words=["other", "text"])],
         [dict(RESPONSE, timestamp=[[0, 10]])],
@@ -120,11 +312,45 @@ def test_invalid_selection(tmp_path: Path) -> None:
 def test_malformed_result_is_not_silence(
     reply: object, config: LocalModel, audio: Audio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: reply)
+    responses = iter((reply, [RESPONSE]))
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: next(responses))
     with config.open() as instance:
         with pytest.raises(ResultError):
             recognize(audio, model=instance, timestamps="token")
         assert instance.state is State.READY
+        assert recognize(audio, model=instance, timestamps="token").text == "你好"
+
+
+def test_only_control_markers_are_removed(
+    config: LocalModel, audio: Audio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = {
+        "text": "<|en|><|HAPPY|><|Speech|><|withitn|>  Go  <|literal|> Go! ",
+        "words": ["▁Go", "<|literal|>", "Go", "!"],
+        "timestamp": [[0, 10], [10, 20], [40, 80], [90, 206]],
+    }
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: [row])
+    result = recognize(audio, model=config, language="zh", timestamps="token")
+    assert result.language == "en" and result.text == "Go  <|literal|> Go!"
+    assert result.time_unit == "token" and result.time_source == "SenseVoiceSmall CTC"
+    assert result.timestamps == (
+        TimeSpan("Go", 0, 10),
+        TimeSpan("<|literal|>", 10, 20),
+        TimeSpan("Go", 40, 80),
+        TimeSpan("!", 90, 200),
+    )
+
+
+@pytest.mark.parametrize("timing", [None, "token"])
+def test_no_speech_language_does_not_erase_punctuation(
+    config: LocalModel, audio: Audio, timing: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mark = "\N{FULLWIDTH QUESTION MARK}"
+    row = {"text": f"<|nospeech|>{mark}", "words": [mark], "timestamp": [[0, 10]]}
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: [row])
+    result = recognize(audio, model=config, timestamps=timing)
+    assert result.text == mark and result.has_speech and result.language is None
+    assert result.timestamps == ((TimeSpan(mark, 0, 10),) if timing else None)
 
 
 def test_explicit_no_speech_and_digital_silence(
@@ -138,10 +364,15 @@ def test_explicit_no_speech_and_digital_silence(
 
     monkeypatch.setattr(sensevoice, "_load", lambda settings: infer)
     with config.open() as instance:
-        for recording in (Audio.from_samples(np.zeros(16000), 16000), audio):
+        silence = Audio.from_samples(np.zeros(16000), 16000)
+        for recording, source in ((silence, "digital silence"), (audio, "SenseVoiceSmall CTC")):
             result = recognize(recording, model=instance, timestamps="token")
             assert not result.has_speech and result.text == "" and result.timestamps == ()
-    assert calls == [1]
+            assert result.time_unit == "token" and result.time_source == source
+            plain = recognize(recording, model=instance)
+            assert not plain.has_speech and plain.text == ""
+            assert plain.timestamps is plain.time_source is plain.time_unit is None
+    assert calls == [1, 1]
 
 
 def test_partial_final_frame_is_bounded_by_original_recording(

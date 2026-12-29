@@ -30,13 +30,19 @@ for unit in first.timestamps or ():
 
 - `recognize(audio, *, model, language="auto", timestamps=None, mix_down=False)` 接受本地路径、完整文件字节或 `Audio`。每次 0.025–30 秒；整段处理，不自动切分。模型使用 16 kHz 单声道，自动适配采样率。多声道仅在指定 `mix_down=True` 时等权平均，反相声道可能相互抵消。
 - `language` 支持自动识别与提示普通话 zh、粤语 yue、英语 en、日语 ja、韩语 ko。它不执行翻译，也不强制输出该语种。专有名词、中英混读、标点和数字可能有误，结果经过模型文本规整。
-- `timestamps="token"` 要求返回模型对齐单元，默认不请求。SenseVoiceSmall 的单元可能是汉字、英文单词、数字或标点，不承诺语义分词、精确字幕切点或句级时间。其他粒度在推理前拒绝。
+- `timestamps="token"` 要求返回带时间的识别单元，默认不请求。SenseVoiceSmall 的单元可能是汉字、英文单词、数字或标点，不承诺语义分词、精确字幕切点或句级时间。其他粒度在推理前拒绝。
 
 ## 判读 Recognition
 
-`text` 是去除控制标记后的最终正文；`language` 是模型报告的语言，没有可靠值时为 `None`。`has_speech` 表示是否返回了非空正文，不是语音活动检测。全零输入直接判为无语音，不做响度阈值过滤。非零噪声可能让模型输出标点甚至不存在的字词，此时仍保留识别文本，不能用这个字段证明录音中有人说话。
+`text` 是去除控制标记后的最终正文；`language` 是模型报告的语言，没有可靠值时为 `None`。`has_speech` 表示是否返回了非空正文，不是语音活动检测。适配后的模型输入全零时直接判为无语音，不做响度阈值过滤。非零噪声可能让模型输出标点甚至不存在的字词，此时仍保留识别文本，不能用这个字段证明录音中有人说话。
 
-未请求时间时 `timestamps`、`time_unit` 和 `time_source` 为 `None`。请求时间后按顺序取得 `TimeSpan` 元组（无语音时为空），包含 `text` 以及相对录音起点的 `start_ms`、`end_ms`。末单元在模型帧取整范围内收至原录音边界。模型没有给出必需的对应关系时抛出 `ResultError`，不伪造空结果。
+需要回听时，先判断 `timestamps`：
+
+- `None`：未请求时间，`time_unit` 和 `time_source` 也为 `None`。
+- `()`：已请求时间，但未识别到语音，没有可定位的文字。
+- 非空元组：每个 `TimeSpan` 包含识别单元的文本和相对原录音起点的 `start_ms`、`end_ms`。起点为 0 表示从录音开头回听。末单元在模型帧取整范围内收至原录音边界。
+
+请求时间时，`time_unit="token"` 表示时间粒度，起止数值的单位是毫秒。`time_source` 区分模型对齐（`SenseVoiceSmall CTC`）与全零输入判断（`digital silence`）。保存全文直接使用 `result.text`，拼接识别单元可能丢失空格。模型未提供正文所需的时间对应关系时抛出 `ResultError`，不以空序列代替。
 
 可运行 [examples/recognize.py](../examples/recognize.py)。在安装识别依赖的环境中执行：
 

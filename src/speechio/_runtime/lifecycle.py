@@ -19,6 +19,14 @@ class State(StrEnum):
     FAILED = "failed"
 
 
+def check_available(state: State, model_id: str) -> None:
+    """Reject a snapshot without reserving anything. acquire repeats this under the lock."""
+    if state is State.BUSY:
+        raise BusyError(f"{model_id}: instance busy")
+    if state not in (State.IDLE, State.READY):
+        raise ClosedError(f"Instance {state}; open a new instance")
+
+
 class Instance:
     """Use LocalModel.open() to obtain an instance; ownership stays with the caller."""
 
@@ -90,10 +98,7 @@ class Instance:
         """Internal lease for one SDK task."""
         with self._lock:
             previous = self._state
-            if previous is State.BUSY:
-                raise BusyError(f"{self._support.model_id}: instance busy")
-            if previous not in (State.IDLE, State.READY):
-                raise ClosedError(f"Instance {previous}; open a new instance")
+            check_available(previous, self._support.model_id)
             self._state = State.BUSY
 
         if previous is State.IDLE:

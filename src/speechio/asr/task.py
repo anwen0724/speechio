@@ -1,10 +1,19 @@
 """Recognition admission and result guarantees."""
 
-from .._runtime.lifecycle import Instance
+from .._runtime.lifecycle import Instance, check_available
 from ..audio import Audio, AudioSource
 from ..audio.adapt import mono_samples
-from ..errors import InputError, ResultError, UnsupportedError
+from ..errors import DependencyError, InputError, ResultError, UnsupportedError
 from .contracts import Recognition, Recognizer
+
+
+def _check_options(language: object, timestamps: object, mix_down: object) -> None:
+    if not isinstance(language, str):
+        raise InputError("language must be a string")
+    if timestamps is not None and not isinstance(timestamps, str):
+        raise InputError("timestamps must be a string or None")
+    if not isinstance(mix_down, bool):
+        raise InputError("mix_down must be a boolean")
 
 
 def run(
@@ -14,9 +23,12 @@ def run(
     timestamps: str | None,
     mix_down: bool,
 ) -> Recognition:
-    spec = instance.capabilities.recognition
+    support = instance.capabilities
+    check_available(instance.state, support.model_id)
+    spec = support.recognition
     if spec is None:
         raise UnsupportedError("The selected model does not support recognition")
+    _check_options(language, timestamps, mix_down)
     if language not in spec.languages:
         raise UnsupportedError(f"Available recognition languages: {spec.languages}")
     if timestamps is not None and timestamps not in spec.time_units:
@@ -24,7 +36,10 @@ def run(
     audio = source if isinstance(source, Audio) else Audio(source)
     if not spec.min_seconds <= audio.duration <= spec.max_seconds:
         raise InputError(f"Expected {spec.min_seconds}-{spec.max_seconds} seconds of audio")
-    samples = mono_samples(audio, spec.sample_rate, mix_down=mix_down)
+    try:
+        samples = mono_samples(audio, spec.sample_rate, mix_down=mix_down)
+    except DependencyError as exc:
+        raise DependencyError(f"{support.model_id} (local): {exc}") from exc
     duration_ms = audio.frames * 1000 // audio.sample_rate
     with instance.acquire() as engine:
         if not isinstance(engine, Recognizer):
@@ -47,7 +62,9 @@ def _check_timing(result: Recognition, unit: str, duration_ms: int) -> None:
         raise ResultError("Missing requested timing data")
     previous = 0
     for span in spans:
-        if not span.text or not (previous <= span.start_ms < span.end_ms <= duration_ms):
+        if not span.text.strip():
+            raise ResultError("Empty recognized unit")
+        if not (previous <= span.start_ms < span.end_ms <= duration_ms):
             raise ResultError("Invalid time range for recognized text")
         previous = span.end_ms
     if "".join("".join(t.text for t in spans).split()) != "".join(result.text.split()):
