@@ -66,6 +66,28 @@ if info.recognition and "token" in info.recognition.time_units:
 
 不具备的任务对应字段为 `None`。向任务明确传入语言、时间粒度、声音或控制组合，就是要求满足这些条件，不会自动换用其他条件。加载前不能仅靠支持声明判断驱动、内存、权重和分词结果是否符合要求。
 
+## 检查合成与创建条件
+
+直接使用 `support(model_id)`、`list_models()` 中的单项或 `instance.capabilities`。下面的检查不读录音、不加载权重，文件可以尚未准备好。
+
+```python
+from speechio import VoiceReference, support
+from speechio.errors import UnsupportedError
+
+info = support("OpenBMB/VoxCPM2")
+source = VoiceReference("ref.wav")
+info.check_synthesis(reference=source, instruction="轻声说")
+info.check_voice_creation(reference=source)
+try:
+    info.check_synthesis(reference=source, description="低沉", instruction="轻声说")
+except UnsupportedError as error:
+    print(error)  # 本接入不允许在参考声音上附加声音描述
+```
+
+- `check_synthesis(*, voice=None, reference=None, description=None, instruction=None, options=None)` 检查这些条件能否同时用于合成，不需要目标文本。
+- `check_voice_creation(*, reference=None, description=None)` 判断能否单独取得可复用数据。
+- 两者通过时返回 `None`。缺少必要输入或取值无效报 `InputError`，不支持组合报 `UnsupportedError`，已有音色的来源或格式不兼容报 `CompatibilityError`。实际提交时 SDK 再执行相同判断，并检查正文、素材内容与运行条件。
+
 ## 谁打开，谁关闭
 
 `LocalModel(model_id, directory, device="cpu")` 是不可变的配置。选用 `cuda` 需要相符的 PyTorch 和驱动，不可用时不会退回 CPU。用配置直接调用会在此次任务结束时关闭。对多段任务使用 `with local.open() as instance:`，或在 `finally` 中 `instance.close()`。不同实例独立加载，注意内存及显存占用。

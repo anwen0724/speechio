@@ -117,7 +117,7 @@ audio.save("welcome.wav")
 - [运行条件与模型专项验证](docs/local-models.md)：设备、依赖、离线检查和使用限制。
 - [配置与公共接口](docs/runtime.md)：能力查询、实例复用、忙碌、关闭与异常恢复。
 - [识别](docs/recognition.md)：语言、对齐时间与无语音结果；[工作示例](examples/recognize.py)。
-- [合成和音色](docs/synthesis.md)：表达控制、两种克隆条件、音色设计、导出和加载；[连续朗读](examples/synthesize.py)与[音色复用](examples/voice.py)。
+- [合成和音色](docs/synthesis.md)：用 `reference` 直接配音、用 `description` 设计声音、用 `voice` 复用音色，以及表达控制、导出和加载；[连续朗读](examples/synthesize.py)与[音色复用](examples/voice.py)。
 
 ## 读取和保存音频
 

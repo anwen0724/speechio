@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from speechio import LocalModel, VoiceClone, VoiceData, VoiceDesign, create_voice, synthesize
+from speechio import LocalModel, VoiceData, VoiceReference, create_voice, synthesize
 
 
 def main() -> None:
@@ -16,12 +16,14 @@ def main() -> None:
     model = LocalModel("OpenBMB/VoxCPM2", args.directory, device=args.device)
     text = "雨后的清晨, 山谷里还飘着薄雾。远处传来几声清脆的鸟鸣。"
     with model.open() as speaker:
-        sample = synthesize(text, model=speaker, voice=VoiceDesign("低沉的男中音, 沉稳自然"))
+        sample = synthesize(text, model=speaker, description="低沉的男中音, 沉稳自然")
         sample.save(args.output / "design.wav")
-        clone = VoiceClone(sample)
-        synthesize("阳光穿过了云层。", model=speaker, voice=clone).save(args.output / "clone.wav")
+        clone = VoiceReference(sample)
+        synthesize("阳光穿过了云层。", model=speaker, reference=clone).save(
+            args.output / "clone.wav"
+        )
         # For real recordings, use an authorized clip and its verified transcript.
-        voice = create_voice(VoiceClone(sample, reference_text=text), model=speaker)
+        voice = create_voice(model=speaker, reference=VoiceReference(sample, text=text))
         voice.save(args.output / "narrator.siov")
 
     loaded = VoiceData(args.output / "narrator.siov")
