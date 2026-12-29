@@ -1,0 +1,42 @@
+[project]
+name = "speechio"
+version = "0.5.0.dev0"
+description = "Speech processing SDK for Python applications"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[build-system]
+requires = ["uv_build==0.12.15"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "packaging>=26.4",
+    "pyright[nodejs]>=1.1.414,<2",
+    "pytest>=9,<10",
+    "ruff>=0.17,<0.18",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "RUF", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]  # pytest rewrites assertions.
+
+[tool.pyright]
+include = ["src", "tests", "tools"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+strict = ["src/speechio"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "--strict-config", "--strict-markers", "-ra"]
