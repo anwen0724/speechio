@@ -27,7 +27,7 @@ def sample(seconds: int, channels: int) -> dict[str, object]:
     return {"name": f"{seconds}.wav", "mimeType": "audio/wav", "buffer": buffer.getvalue()}
 
 
-def verify(page: Any, port: int) -> None:
+def verify(page: Any, port: int, storage: Path) -> None:
     page.set_default_timeout(10000)
     page.goto(f"http://127.0.0.1:{port}/")
     page.wait_for_selector("#asr:not([hidden])")
@@ -49,6 +49,13 @@ def verify(page: Any, port: int) -> None:
     if "mix_down" in page.locator("#asr code").text_content():
         raise RuntimeError("Previous recording's settings leaked")
     page.click("nav a[href='#tts']")
+    page.click(".choices summary")
+    page.wait_for_selector(".choices .catalog .error:has-text('无法创建音色库目录')")
+    assert not page.locator(".choices .catalog .empty").count()
+    storage.unlink()
+    page.click(".choices button:text-is('重新读取')")
+    page.wait_for_selector(".choices .catalog .empty:has-text('尚无已保存音色')")
+    page.click(".choices button:text-is('不指定音色')")
     page.click("#tts a[href='#design']")
     page.fill("#design textarea[name=description]", "Warm")
     page.click(".tabs a[href='#clone']")
@@ -137,13 +144,15 @@ def test_browser_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     # Keep the browser profile and Playwright artifacts in this test's sandbox.
     for name in ("TEMP", "TMP", "TMPDIR"):
         monkeypatch.setenv(name, str(tmp_path))
-    app = Playground(tmp_path / "models", "cpu", tmp_path / "data")
+    storage = tmp_path / "data"
+    storage.touch()  # A file blocks first-time directory creation until the user resolves it.
+    app = Playground(tmp_path / "models", "cpu", storage)
     with Server(app, 0) as server, import_module("playwright.sync_api").sync_playwright() as api:
         browser = api.chromium.launch(channel="chrome")
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
-            verify(browser.new_page(), server.server_port)
+            verify(browser.new_page(), server.server_port, storage)
         finally:
             server.shutdown()
             thread.join()

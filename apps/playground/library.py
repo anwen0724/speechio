@@ -1,5 +1,7 @@
 """Per-user voice library. No SDK model or browser session is needed to open it."""
 
+import errno
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -11,10 +13,47 @@ from speechio import VoiceData, support
 from speechio.errors import CompatibilityError, InputError
 
 TTS = "OpenBMB/VoxCPM2"
+logger = logging.getLogger(__name__)
 
 
 class FormError(ValueError):
     """Safe local message. Never include untrusted values."""
+
+
+def _storage_error(exc: OSError | sqlite3.Error) -> FormError:
+    # Exceptions can contain private paths or SQL values. Log only diagnostic codes.
+    if isinstance(exc, OSError):
+        logger.warning(
+            "Voice directory: %s errno=%s winerror=%s",
+            type(exc).__name__,
+            exc.errno,
+            getattr(exc, "winerror", None),
+        )
+        if exc.errno == errno.ENOSPC:
+            return FormError("磁盘空间不足。请释放空间后重试。")
+        if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
+            return FormError("没有权限创建音色库目录。请检查写入权限或用 --data 指定可写目录。")
+        return FormError("无法创建音色库目录。请检查路径是否被文件占用或用 --data 指定其他目录。")
+
+    code = getattr(exc, "sqlite_errorcode", 0)
+    logger.warning(
+        "Voice database: %s %s code=%d",
+        type(exc).__name__,
+        getattr(exc, "sqlite_errorname", "unknown"),
+        code,
+    )
+    primary = code & 0xFF  # Extended SQLite codes retain the primary code in the low byte.
+    if primary in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return FormError("音色库正被占用。请稍后重新读取。")
+    if primary in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM):
+        return FormError("音色库不可写。请检查数据库文件及所在目录的写入权限。")
+    if primary == sqlite3.SQLITE_CANTOPEN:
+        return FormError("无法打开音色库。请检查数据库文件和目录的访问权限。")
+    if primary in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
+        return FormError("音色库文件损坏或格式无效。请保留原文件并从备份恢复。")
+    if primary == sqlite3.SQLITE_FULL:
+        return FormError("音色库存储空间不足。请释放磁盘空间后重试。")
+    return FormError("音色库读写失败。请重新读取并核对保存结果。")
 
 
 def paired(voice: VoiceData) -> bool:
@@ -42,6 +81,9 @@ class Library:
     def connect(self) -> Iterator[sqlite3.Connection]:
         try:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as exc:
+            raise _storage_error(exc) from exc
+        try:
             with closing(sqlite3.connect(self.directory / "voices.sqlite3")) as db, db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA trusted_schema=OFF")
@@ -50,6 +92,7 @@ class Library:
                     db.execute("BEGIN IMMEDIATE")
                     if not db.execute("PRAGMA user_version").fetchone()[0]:
                         if db.execute("SELECT 1 FROM sqlite_master").fetchone():
+                            logger.warning("Voice database: unrecognized schema")
                             raise FormError("无法识别已有音色库。请保留原文件并检查版本。")
                         db.execute("""
                             CREATE TABLE voices (
@@ -66,11 +109,13 @@ class Library:
                         """)
                         db.execute("PRAGMA user_version=1")
                     db.commit()
-                if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version != 1:
+                    logger.warning("Voice database: unsupported schema version=%d", version)
                     raise FormError("音色库版本不兼容。请使用对应版本的应用。")
                 yield db
-        except (sqlite3.Error, OSError) as exc:
-            raise FormError("无法读写本机音色库。请检查文件、权限和磁盘空间后刷新核对。") from exc
+        except sqlite3.Error as exc:
+            raise _storage_error(exc) from exc
 
     def items(self) -> list[dict[str, Any]]:
         with self.connect() as db:

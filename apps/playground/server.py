@@ -154,8 +154,8 @@ def main() -> None:
     parser.add_argument(
         "--data",
         type=Path,
-        default=Path(__file__).resolve().parents[2] / ".runtime" / "playground-data",
-        help="Private directory for saved voices",
+        default=Path(__file__).resolve().parents[2] / ".data" / "playground",
+        help="Private directory for saved voices (default: .data/playground in the repository)",
     )
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--port", type=int, default=8765)

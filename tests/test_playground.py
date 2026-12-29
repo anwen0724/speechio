@@ -2,6 +2,7 @@
 
 import ast
 import base64
+import errno
 import json
 import sqlite3
 import sys
@@ -155,6 +156,27 @@ def test_no_queue_or_path_resolution(app, encoded: str) -> None:
     assert "secret" not in message(ConfigurationError("secret"))[1]
 
 
+@pytest.mark.parametrize("override", [False, True])
+def test_first_access_uses_only_selected_library(tmp_path: Path, monkeypatch, override: bool):
+    monkeypatch.setattr(playground, "__file__", str(tmp_path / "apps/playground/server.py"))
+    args = ["playground", "--port", "0"]
+    if override:
+        args.extend(["--data", str(tmp_path / "custom")])
+    monkeypatch.setattr(sys, "argv", args)
+
+    def first_access(server):
+        expected = tmp_path / ("custom" if override else ".data/playground")
+        assert server.app.library.directory == expected
+        assert server.app.library.items() == []
+        assert (expected / "voices.sqlite3").is_file()
+        assert not (tmp_path / ".runtime").exists()
+        if override:
+            assert not (tmp_path / ".data").exists()
+
+    monkeypatch.setattr(playground.Server, "serve_forever", first_access)
+    playground.main()
+
+
 def test_launch_opens_bound_address_only_after_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -279,6 +301,49 @@ def test_store_restart_identity_and_exchange(app, speaker, encoded, tmp_path):
     assert speaker.extractions == 1
 
 
+def test_directory_denied_does_not_block_plain_speech(app, speaker, monkeypatch, caplog):
+    mkdir = Path.mkdir
+
+    def deny_storage(path, *args, **kwargs):
+        if path == app.library.directory:
+            raise PermissionError(errno.EACCES, "private reason", "private path")
+        return mkdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", deny_storage)
+        with pytest.raises(playground.FormError, match="没有权限") as error:
+            app.run("list", {})
+        assert "PermissionError" in caplog.text and f"errno={errno.EACCES}" in caplog.text
+        assert "private" not in str(error.value) + caplog.text
+        assert app.run("tts", SAY | {"choice": "plain"})["file"]
+    assert app.run("list", {})["items"] == []
+
+
+def test_unreadable_library_is_not_replaced(app, caplog):
+    app.library.directory.mkdir()
+    dbfile = app.library.directory / "voices.sqlite3"
+    dbfile.mkdir()
+    with pytest.raises(playground.FormError, match="无法打开"):
+        app.run("list", {})
+    dbfile.rmdir()
+    dbfile.write_bytes(b"not a database")
+    with pytest.raises(playground.FormError, match="损坏"):
+        app.run("list", {})
+    assert dbfile.read_bytes() == b"not a database"
+    assert "SQLITE_NOTADB" in caplog.text and str(dbfile) not in caplog.text
+
+
+def test_locked_library_can_be_read_after_release(app, monkeypatch):
+    app.run("list", {})
+    connect = sqlite3.connect
+    with closing(connect(app.library.directory / "voices.sqlite3")) as db:
+        db.execute("BEGIN EXCLUSIVE")
+        monkeypatch.setattr(sqlite3, "connect", lambda path: connect(path, timeout=0))
+        with pytest.raises(playground.FormError, match="占用"):
+            app.run("list", {})
+    assert app.run("list", {})["items"] == []
+
+
 def test_failed_storage_preserves_candidate_and_existing_entries(app, speaker, encoded, tmp_path):
     result = app.run("clone", SAY | {"file": encoded})
     command = {"token": result["token"], "name": "narrator", "operation": str(uuid4())}
@@ -286,7 +351,7 @@ def test_failed_storage_preserves_candidate_and_existing_entries(app, speaker, e
     dbfile = tmp_path / "storage" / "voices.sqlite3"
     with closing(sqlite3.connect(dbfile)) as db:
         db.execute("PRAGMA user_version=2")
-        with pytest.raises(playground.FormError):
+        with pytest.raises(playground.FormError, match="版本不兼容"):
             app.run("list", {})
         retry = command | {"name": "second", "operation": str(uuid4())}
         with pytest.raises(playground.FormError):

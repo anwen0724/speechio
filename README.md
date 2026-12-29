@@ -69,7 +69,7 @@ uv run --locked -m apps.playground --help
 | --- | --- | --- |
 | `--device cpu` / `--device cuda` | `cpu` | 初始设备，Windows 双击默认选 CUDA。也可在页面切换 |
 | `--models 路径` | `.runtime/models` | 包含模型子目录的根目录 |
-| `--data 路径` | `.runtime/playground-data` | 私有音色库，换目录会打开另一套数据 |
+| `--data 路径` | `.data/playground` | 私有音色库目录，换目录会打开另一套数据 |
 | `--port 端口` | `8765` | 只监听本机回环地址 |
 | `--open-browser` / `--no-open-browser` | 不自动打开 | 服务绑定成功后才尝试打开页面 |
 
@@ -81,7 +81,9 @@ uv run --locked -m apps.playground --help
 
 “查看 Python 示例”可复制对应操作的调用代码。独立执行前准备示例所需的同名录音或导出的音色文件，核对本地模型目录和输出路径。刷新或关闭页面会清空草稿、临时音色与生成记录，不会取消已受理的任务。先下载要保留的音频。
 
-保存的音色和样音默认位于项目的 `.runtime/playground-data/`，可用 `--data` 指定私有目录。交换单项音色请使用“更多操作 → 导出 .siov”；音色文件不含样音，导入时可选生成。音色数据能复现声音，带参考文本时包含原文，未加密。仅在可信个人电脑本机使用，限制目录和导出文件的访问，不转发端口。
+**本机音色库**：首次读取时，Playground 在项目根目录下创建 `.data/playground/voices.sqlite3`，保存音色和样音。清理模型或重建开发环境时请保留 `.data/`。如果旧版已在 `.runtime/playground-data/` 保存过音色，用 `.\playground.bat --data .runtime/playground-data` 打开旧库。切换目录不会自动迁移或合并数据。
+
+交换单项音色请使用“更多操作 → 导出 .siov”；音色文件不含样音，导入时可选生成。音色数据能复现声音，带参考文本时包含原文，未加密。仅在可信个人电脑本机使用，限制目录和导出文件的访问，不转发端口。
 
 ## 第一次转写和配音
 

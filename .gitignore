@@ -1,5 +1,6 @@
 .venv/
 .runtime/
+/.data/
 artifacts/
 /pytest-of-*/
 /.cleanup/
