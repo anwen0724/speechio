@@ -131,8 +131,8 @@ def test_ui_modes_use_public_tasks_and_release_previous_model(
     current = app.instance
     assert current is not None
     with pytest.raises(playground.FormError, match="声音描述"):
-        app.run("design", clone | {"description": "(warm)"})
-    app.run("design", clone | {"description": "warm"})
+        app.run("design", SAY | {"text": "target", "description": "(warm)"})
+    app.run("design", SAY | {"text": "target", "description": "warm"})
     app.run("tts", SAY | {"choice": "plain", "text": "target"})
     assert app.instance is current
     assert speaker.requests[1]["target_text"] == "(warm)target"
@@ -140,6 +140,39 @@ def test_ui_modes_use_public_tasks_and_release_previous_model(
     assert speaker.requests[2]["prompt_cache"] is None
     app.close()
     assert current.state == State.CLOSED
+
+
+def test_direct_speech_uses_requested_material_without_creating_voices(
+    app, encoded, speaker, monkeypatch
+):
+    def unexpected(**kwargs):
+        pytest.fail("Direct synthesis must not create a reusable voice")
+
+    monkeypatch.setattr("apps.playground.service.create_voice", unexpected)
+    conditions = app.configuration()["sound"]
+    assert conditions["plain"] == {"description": True, "instruction": True}
+    assert conditions["reference"] == {"description": False, "instruction": True}
+    assert conditions["paired"] == {"description": False, "instruction": False}
+
+    app.run("tts", SAY | {"choice": "plain", "description": "warm"})
+    assert speaker.requests[-1]["target_text"] == "(warm)" + SAY["text"]
+    direct = SAY | {"choice": "reference", "file": encoded}
+    app.run("tts", direct | {"instruction": "soft"})
+    assert speaker.requests[-1]["target_text"] == "(soft)" + SAY["text"]
+    assert speaker.requests[-1]["prompt_cache"] is not None
+    app.run("tts", direct | {"reference": "spoken"})
+    assert speaker.requests[-1]["prompt_cache"]["prompt_text"] == "spoken"
+    for extra in ({"description": "warm"}, {"reference": "spoken", "instruction": "soft"}):
+        with pytest.raises(UnsupportedError):
+            app.run("tts", direct | extra)
+    for extra in ({"id": 1}, {"token": "secret"}, {"choice": "plain"}, {"choice": "clone"}):
+        with pytest.raises(playground.FormError):
+            app.run("tts", direct | extra)
+    with pytest.raises(playground.FormError):
+        app.run("design", direct | {"description": "warm"})
+    assert len(speaker.requests) == 3
+    assert all(not tab.takes for tab in app.sessions.values())
+    assert not app.run("list", {})["items"]
 
 
 def test_no_queue_or_path_resolution(app, encoded: str) -> None:

@@ -1,5 +1,6 @@
 """Exercise the real loopback application in Chrome without submitting model tasks."""
 
+import base64
 import io
 import wave
 from importlib import import_module
@@ -55,24 +56,28 @@ def verify(page: Any, port: int, storage: Path) -> None:
     storage.unlink()
     page.click(".choices button:text-is('重新读取')")
     page.wait_for_selector(".choices .catalog .empty:has-text('尚无已保存音色')")
-    page.click(".choices button:text-is('不指定音色')")
-    page.click("#tts a[href='#design']")
-    page.fill("#design textarea[name=description]", "Warm")
-    design = page.locator("#design .controls code").text_content()
+    page.click(".choices summary")
+    page.click("nav a[href='#voice']")
+    page.click("#voice a[href='#create']")
+    page.fill("#create textarea[name=description]", "Warm")
+    design = page.locator("#create .controls code").text_content()
     assert 'description="Warm"' in design and "voice=" not in design
-    page.click(".tabs a[href='#clone']")
-    page.fill("#clone input[name=instruction]", "quiet")
-    page.fill("#clone textarea[name=reference]", "example")
-    clone = page.locator("#clone .controls code").text_content()
-    assert 'VoiceReference("speech.wav", text="example")' in clone
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.set_input_files("#create .file", sample(2, 1))
+    page.wait_for_selector("#create .chosen")
+    page.click("#create .caption summary")
+    page.fill("#create input[name=instruction]", "quiet")
+    page.fill("#create textarea[name=reference]", "example")
+    clone = page.locator("#create .controls code").text_content()
+    assert 'VoiceReference("2.wav", text="example")' in clone
     assert "create_voice(model=model, reference=reference)" in clone
     assert 'voice=VoiceData("created.siov")' in clone
-    if not page.locator("#clone input[name=instruction]").is_disabled():
+    if not page.locator("#create input[name=instruction]").is_disabled():
         raise RuntimeError("Instruction is still enabled with reference text")
-    if "instruction=" in page.locator("#clone .controls code").text_content():
+    if "instruction=" in page.locator("#create .controls code").text_content():
         raise RuntimeError("Disabled instruction still sent")
-    page.fill("#clone textarea[name=reference]", "")
-    if 'instruction="quiet"' not in page.locator("#clone .controls code").text_content():
+    page.fill("#create textarea[name=reference]", "")
+    if 'instruction="quiet"' not in page.locator("#create .controls code").text_content():
         raise RuntimeError("Instruction draft not restored")
     # Only simulate the model answer; the form, transfer and player remain real.
     page.click("nav a[href='#asr']")
@@ -113,15 +118,18 @@ def verify(page: Any, port: int, storage: Path) -> None:
         raise RuntimeError("Pausing a pending seek reported a playback failure")
     page.click("#asr .toText")
     page.keyboard.press("Escape")
-    if page.locator("#tts textarea").input_value() == "<sample>":
+    if page.locator("#tts textarea[name=text]").input_value() == "<sample>":
         raise RuntimeError("Cancelling transfer replaced the draft")
     page.focus("#asr .toText")
     page.keyboard.press("Enter")
     page.click("dialog .confirm")
     page.wait_for_selector("#tts:visible")
-    page.click("#tts a[href='#design']")
-    page.click(".tabs a[href='#tts']")
-    if page.locator("#tts textarea").input_value() != "<sample>":
+    page.click("nav a[href='#voice']")
+    page.click("#voice a[href='#create']")
+    page.click("#create .back")
+    page.wait_for_selector("#library:visible")
+    page.click("nav a[href='#tts']")
+    if page.locator("#tts textarea[name=text]").input_value() != "<sample>":
         raise RuntimeError("Lost the transferred draft")
     page.click("nav a[href='#asr']")
     page.route(
@@ -137,13 +145,141 @@ def verify(page: Any, port: int, storage: Path) -> None:
         raise RuntimeError("Silent input left a stale transfer or timestamp")
     for width in (1280, 768, 390):
         page.set_viewport_size({"width": width, "height": 850})
-        for tab in ("tts", "voice", "design", "clone", "asr"):
-            page.click(f"{'nav' if tab in ('asr', 'tts', 'voice') else '.tabs'} a[href='#{tab}']")
+        for tab in ("tts", "voice", "create", "asr"):
+            page.click(f"{'#voice' if tab == 'create' else 'nav'} a[href='#{tab}']")
             page.wait_for_selector(f"#{tab}:visible")
             if page.evaluate("document.documentElement.scrollWidth > window.innerWidth"):
                 raise RuntimeError(f"Horizontal overflow on {tab} at {width}px")
     page.click("nav a[href='#asr']")
     page.wait_for_selector("#asr .filename:text-is('3.wav')")
+
+
+def sound_workflow(page: Any, port: int) -> None:
+    """Intercept inference only. Exercise actual files, per-workspace state and requests."""
+    page.set_default_timeout(6000)
+    page.goto(f"http://127.0.0.1:{port}/#tts")
+    calls = []
+    takes = []
+    heard = sample(4, 1)["buffer"]
+    assert isinstance(heard, bytes)
+    audio = base64.b64encode(heard).decode()
+
+    def answer(route):
+        op = route.request.url.rsplit("/", 1)[1]
+        calls.append((op, route.request.post_data_json))
+        reply = {
+            "file": audio,
+            "duration": 4,
+            "channels": 1,
+            "rate": 16000,
+            "format": "WAV",
+            "subtype": "PCM_16",
+            "peaks": [0.1] * 50,
+        }
+        if op == "design" and route.request.post_data_json["description"] == "Second":
+            other = sample(3, 1)["buffer"]
+            assert isinstance(other, bytes)
+            reply.update(file=base64.b64encode(other).decode(), duration=3)
+        if op in {"clone", "preview"}:
+            takes.append(f"take-{len(calls)}")
+            reply.update(
+                token=takes[-1],
+                paired=False,
+                controls={"description": False, "instruction": True},
+            )
+        route.fulfill(json=reply)
+
+    for op in ("tts", "clone", "design", "preview"):
+        page.route("**/" + op, answer)
+    page.fill("#tts [name=text]", "Draft")
+    page.fill("#tts [name=description]", "Warm")
+    page.fill("#tts [name=instruction]", "Quiet")
+    page.click("#tts .controls .primary")
+    page.wait_for_selector("#tts .records .entry")
+    assert calls[0][1]["description"] == "Warm"
+    assert 'description="Warm"' in page.locator("#tts .current code").text_content()
+
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.set_input_files("#tts .file", sample(1, 1))
+    page.wait_for_selector("#tts .file-status", state="hidden")
+    assert page.locator("#tts [name=description]").is_enabled()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.set_input_files("#tts .file", sample(2, 2))
+    page.wait_for_selector("#tts .chosen")
+    assert page.locator("#tts .controls .primary").is_disabled()
+    page.check("#tts [name=mix]")
+    page.click("#tts .caption summary")
+    page.fill("#tts [name=reference]", "Original")
+    assert page.locator("#tts [name=instruction]").is_disabled()
+    code = page.locator("#tts .controls code").text_content()
+    assert 'VoiceReference("2.wav", text="Original", mix_down=True)' in code
+    assert "reference=reference" in code and "create_voice" not in code
+    page.click("#tts .controls .primary")
+    page.wait_for_selector("#tts .entry:nth-child(2)")
+    operation, payload = calls[-1]
+    assert operation == "tts" and payload["choice"] == "reference"
+    assert payload["reference"] == "Original" and payload["mix"]
+    assert not {"instruction", "description", "token", "id"}.intersection(payload)
+
+    page.click("#tts .material > button")
+    page.wait_for_selector("#create:visible")
+    assert page.locator("#create [name=reference]").input_value() == "Original"
+    assert page.locator("#create [name=mix]").is_checked()
+    assert page.locator("#create [name=text]").input_value() != "Draft"
+    page.click("#create .back")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("#tts .current .choose")
+    page.wait_for_selector("#create .filename:text-is('tts-2.wav')")
+    assert not page.locator("#create [name=reference]").input_value()
+    page.click("#create .controls .primary")
+    page.wait_for_selector("#create .records .entry")
+    assert calls[-1][0] == "clone" and calls[-1][1]["file"] == audio
+    page.fill("#create [name=text]", "Again")
+    page.click("#create .controls .primary")
+    page.wait_for_selector("#create .records .entry:nth-child(2)")
+    assert calls[-1][0] == "preview" and calls[-1][1]["token"] == takes[0]
+    page.click("#create .back")
+    page.wait_for_selector("#tts:visible")
+    assert page.locator("#tts [name=reference]").input_value() == "Original"
+    page.click("#tts .choices summary")
+    page.fill("#tts input[type=search]", "试听 1")
+    page.click("#tts .options .audition")
+    assert page.locator("#tts .filename").inner_text() == "2.wav"
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("#tts .options .choose")
+    assert page.locator("#tts [name=instruction]").input_value() == "Quiet"
+    assert page.locator("#tts [name=instruction]").is_enabled()
+    page.click("#tts .controls .primary")
+    page.wait_for_selector("#tts .records .entry:nth-child(3)")
+    assert calls[-1][1]["token"] == takes[0] and "file" not in calls[-1][1]
+    page.click("#tts .records .entry:nth-child(2) button:text-is('恢复文稿和设置')")
+    page.click("dialog .confirm")
+    page.wait_for_selector("#tts .chosen")
+    assert page.locator("#tts [name=reference]").input_value() == "Original"
+    assert page.locator("#tts [name=mix]").is_checked()
+    assert len(calls) == 5
+
+    # The selected audition, not the latest one or the live form, owns the extraction.
+    page.click("nav a[href='#voice']")
+    page.click("#voice a[href='#create']")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("#create .chosen button:text-is('移除')")
+    for i, description in enumerate(("First", "Second"), start=1):
+        page.fill("#create [name=description]", description)
+        page.click("#create .controls .primary")
+        page.wait_for_selector(f"#create .take:nth-child({i})")
+    page.click("#create .take:nth-child(2) button:text-is('选择这段')")
+    page.fill("#create [name=description]", "Not a take")
+    page.click("#create .current .emphasis")
+    page.click("dialog .confirm")
+    page.wait_for_selector("#create .offer")
+    assert calls[-1][0] == "clone"
+    assert calls[-1][1]["file"] == audio and calls[-1][1]["from_design"]
+    assert not {"description", "reference", "instruction"}.intersection(calls[-1][1])
+    assert page.locator("#create .take[aria-current] strong").inner_text().startswith("试听 3")
+    page.click("#create .back")
+    page.wait_for_selector("#voice:visible")
+    assert page.locator("#library .catalog .empty").is_visible()
 
 
 def test_browser_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,6 +295,7 @@ def test_browser_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         thread.start()
         try:
             verify(browser.new_page(), server.server_port, storage)
+            sound_workflow(browser.new_page(), server.server_port)
         finally:
             server.shutdown()
             thread.join()

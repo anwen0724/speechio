@@ -37,7 +37,7 @@ from speechio.errors import (
     UnsupportedError,
 )
 
-from .library import TTS, FormError, Library, paired
+from .library import TTS, FormError, Library, controls, voice_info
 
 MODELS = {"asr": "iic/SenseVoiceSmall", "tts": TTS}
 MAX_AUDIO = 16 * 1024 * 1024
@@ -199,8 +199,7 @@ def open_file(session: Session, raw: object) -> dict[str, Any]:
     if not 0 < len(content) <= 1 << 20:
         raise FormError("音色文件为空或超过 1 MiB。")
     voice = VoiceData(content)
-    restricted = paired(voice)
-    return {"paired": restricted, "token": session.hold(Take(voice, "文件导入"))}
+    return {**voice_info(voice), "token": session.hold(Take(voice, "文件导入"))}
 
 
 class Playground:
@@ -223,12 +222,24 @@ class Playground:
         return self.root / MODELS[task].split("/")[1]
 
     def configuration(self) -> dict[str, Any]:
+        info = support(TTS)
+        if not info.voice or not info.synthesis:
+            raise ConfigurationError("Expected a speech model with voice support")
         key = token_urlsafe()
         with self.sessions_lock:
             self.sessions[key] = Session()
         return {
             "session": key,
             "device": self.device,
+            "sound": {
+                "plain": controls(),
+                "reference": controls(reference=VoiceReference("reference.wav")),
+                "paired": controls(reference=VoiceReference("reference.wav", "原文")),
+                "min": info.voice.min_seconds,
+                "max": info.voice.max_seconds,
+                "steps": info.synthesis.steps,
+                "defaultSteps": info.synthesis.default_steps,
+            },
             "models": {
                 task: {
                     "id": name,
@@ -338,42 +349,57 @@ class Playground:
             raise FormError("请去掉表达指令中的半角括号。")
         text = text_field(data, "text")
         voice: VoiceData | None = None
-        description = None
+        description = text_field(data, "description") or None
+        if description and ("(" in description or ")" in description):
+            raise FormError("请去掉声音描述中的半角括号。")
         take = None
+        material = None
         token = text_field(data, "token")
-        if task == "design":
-            description = text_field(data, "description")
-            if "(" in description or ")" in description:
-                raise FormError("请去掉声音描述中的半角括号。")
-        elif task == "clone":
+        choice = text_field(data, "choice") if task == "tts" else task
+        if task == "tts" and choice not in {"plain", "reference", "saved", "temporary"}:
+            raise FormError("请明确选择声音来源。")
+        if (
+            "mode" in data
+            or (task != "tts" and "choice" in data)
+            or ("id" in data) != (choice == "saved")
+            or ("token" in data) != (choice in {"temporary", "preview"})
+            or (choice not in {"clone", "reference"} and {"file", "reference", "mix"} & data.keys())
+            or (task != "clone" and "from_design" in data)
+            or (task not in {"tts", "design"} and description)
+        ):
+            raise FormError("声音来源与提交材料不一致。请重新选择。")
+        if task == "design" and not description:
+            raise FormError("请填写声音描述。")
+        if choice in {"reference", "clone"}:
             audio = recording(data.get("file"))
             reference = text_field(data, "reference")
-            design = data.get("from_design") is True
-            if design and reference:
-                raise FormError("从试听克隆时不能附加参考文本。")
             material = VoiceReference(audio, reference or None, mix_down=mix(data, audio))
+        if task == "clone":
+            design = data.get("from_design") is True
+            if design and material and material.text:
+                raise FormError("从试听克隆时不能附加参考文本。")
             instance.capabilities.check_synthesis(
                 reference=material, instruction=instruction or None
             )
             voice = create_voice(model=instance, reference=material)
+            material = None
             take = Take(voice, "音色设计 · 从试听克隆" if design else "音色克隆")
         elif task == "preview":
             take = session.get(token)
             voice = take.voice
-        elif data.get("choice") == "saved" and not token:
+        elif choice == "saved":
             voice = self.library.read(number(data, "id"))
-        elif data.get("choice") == "temporary" and "id" not in data:
+        elif choice == "temporary":
             held = session.get(token)
             if not held.sample:
                 raise FormError("尚未完成试听。")
             voice = held.voice
-        elif data.get("choice") != "plain" or "id" in data or token or "mode" in data:
-            raise FormError("请明确选择音色或不指定音色。")
         try:
             clip = synthesize(
                 text,
                 model=instance,
                 voice=voice,
+                reference=material,
                 description=description,
                 instruction=instruction or None,
                 options=VoxCPMOptions(steps=steps),
@@ -391,6 +417,6 @@ class Playground:
         if take:
             result.update(
                 token=session.hold(Take(take.voice, take.source, clip.data)),
-                paired=paired(take.voice),
+                **voice_info(take.voice),
             )
         return result

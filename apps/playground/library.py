@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from speechio import VoiceData, support
-from speechio.errors import CompatibilityError, InputError
+from speechio import VoiceData, VoiceReference, support
+from speechio.errors import CompatibilityError, InputError, UnsupportedError
 
 TTS = "OpenBMB/VoxCPM2"
 logger = logging.getLogger(__name__)
@@ -56,13 +56,34 @@ def _storage_error(exc: OSError | sqlite3.Error) -> FormError:
     return FormError("音色库读写失败。请重新读取并核对保存结果。")
 
 
-def paired(voice: VoiceData) -> bool:
+def controls(
+    *, voice: VoiceData | None = None, reference: VoiceReference | None = None
+) -> dict[str, bool]:
+    """Ask the SDK which optional controls the current material permits."""
+    info = support(TTS)
+    info.check_synthesis(voice=voice, reference=reference)
+    allowed = {}
+    for name in ("description", "instruction"):
+        try:
+            info.check_synthesis(
+                voice=voice,
+                reference=reference,
+                description="自然" if name == "description" else None,
+                instruction="自然" if name == "instruction" else None,
+            )
+        except UnsupportedError:
+            allowed[name] = False
+        else:
+            allowed[name] = True
+    return allowed
+
+
+def voice_info(voice: VoiceData) -> dict[str, Any]:
     info = support(TTS)
     spec = info.voice
     if spec is None:
         raise CompatibilityError("Incompatible voice")
-    info.check_synthesis(voice=voice)
-    return voice.codec == spec.with_text_codec and not spec.instruction_with_text
+    return {"paired": voice.codec == spec.with_text_codec, "controls": controls(voice=voice)}
 
 
 def checked_name(value: object) -> str:
@@ -126,7 +147,7 @@ class Library:
                 raw = item.pop("features")
                 try:
                     voice = VoiceData(raw)
-                    item.update(model=voice.model_id, paired=paired(voice))
+                    item.update(model=voice.model_id, **voice_info(voice))
                 except (CompatibilityError, InputError):
                     item.update(unavailable=True)
                 result.append(item)
@@ -138,7 +159,7 @@ class Library:
             if not row:
                 raise FormError("音色已不存在。请刷新并重新选择。")
             voice = VoiceData(row[0])
-            paired(voice)
+            support(TTS).check_synthesis(voice=voice)
             return voice
 
     def sample(self, key: int) -> bytes:
@@ -152,7 +173,7 @@ class Library:
         self, operation: str, name: str, source: str, voice: VoiceData, sample: bytes | None
     ) -> int:
         name = checked_name(name)
-        paired(voice)
+        support(TTS).check_synthesis(voice=voice)
         try:
             UUID(operation)
         except ValueError as exc:

@@ -1,4 +1,4 @@
-import {$, make, notice, post} from "./shared.js";
+import {$, make, notice, post, button, config} from "./shared.js";
 
 export function decode(file, type = "audio/wav") {
   return new Blob([Uint8Array.from(atob(file), c => c.charCodeAt(0))], {type});
@@ -91,8 +91,20 @@ export function uploader(task) {
   const input = $(source, ".file");
   const drop = $(source, ".drop");
   const status = $(source, ".file-status");
-  const help = task.id === "asr" ? "25 毫秒至 30 秒" : "0.16 至 30 秒";
+  const reference = task.id !== "asr";
+  const [min,max] = reference ? [config.sound.min, config.sound.max] : [.025, 30];
+  const help = reference ? min + " 至 " + max + " 秒" : "25 毫秒至 30 秒";
+  if (reference) {
+    $(drop,"strong").textContent = "添加参考音频";
+    $(source,".chosen .row").append(button("移除",() => {
+      if (task.allowReplacement(null)) {
+        task.clearRecording();
+        drop.focus();
+      }
+    }));
+  }
   $(drop, "small").textContent = "WAV / FLAC / MP3 · " + help + " · 16 MiB 以内";
+  if (reference) drop.title = "可拖入已授权的清晰单人录音，建议 5–10 秒。 " + $(drop,"small").textContent;
   let selection = 0;
 
   async function choose(files) {
@@ -110,8 +122,12 @@ export function uploader(task) {
       if (stamp !== selection) return;
       const meta = await post("inspect", {file: encoded});
       if (stamp !== selection) return;
-      if (meta.duration < (task.id === "asr" ? .025 : .16) || meta.duration > 30) {
+      if (meta.duration < min || meta.duration > max) {
         throw Error("录音时长需为 " + help + "。");
+      }
+      if (reference && !task.allowReplacement(config.sound.reference)) {
+        notice(status, "");
+        return;
       }
       task.adopt(file, meta);
     } catch (error) {
@@ -125,20 +141,24 @@ export function uploader(task) {
       }
     }
   }
-  task.adopt = (file, meta) => {
-      ++selection;
-      task.reading = false;
-      player($(source, ".preview"), file, meta);
-      task.recording = {file, name: file.name, meta, channels: meta.channels};
-      task.replaced();
-      drop.hidden = true;
-      $(source, ".chosen").hidden = false;
-      $(source, ".filename").textContent = file.name;
-      $(source, ".check").hidden = meta.channels === 1;
-      $(source, "input[name=mix]").checked = false;
-      notice(status, "");
-      task.changed();
-  };
+  function setRecording(recording) {
+    ++selection;
+    task.reading = false;
+    const preview = $(source, ".preview");
+    if (recording) player(preview, recording.file, recording.meta);
+    else release(preview);
+    task.recording = recording;
+    task.replaced();
+    drop.hidden = !!recording;
+    $(source, ".chosen").hidden = !recording;
+    $(source, ".filename").textContent = recording?.name || "";
+    $(source, ".check").hidden = !recording || recording.channels === 1;
+    $(source, "input[name=mix]").checked = false;
+    notice(status, "");
+    task.changed();
+  }
+  task.clearRecording = () => setRecording(null);
+  task.adopt = (file, meta) => setRecording({file, name:file.name, meta, channels:meta.channels});
   input.onchange = () => { choose(Array.from(input.files)); input.value = ""; };
   drop.onclick = $(source, ".change").onclick = () => input.click();
   source.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };

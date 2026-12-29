@@ -13,6 +13,7 @@
   <symbol id="logo" viewBox="0 0 36 36"><path d="M4 17v4m7-12v18m7-23v28m7-22v15m7-10v4"/></symbol>
   <symbol id="upload" viewBox="0 0 24 24"><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 16V3m-5 5 5-5 5 5"/></symbol>
   <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16c-1 0-2-1-2-2V5a2 2 0 0 1 2-2h9c1 0 2 1 2 2"/></symbol>
+  <symbol id="library-icon" viewBox="0 0 24 24"><path d="M2 8 12 2l10 6-10 6ZM2 13l10 6 10-6M2 18l10 5 10-5"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z" fill="currentColor"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 3v12M7 10l5 5 5-5"/></symbol>
@@ -28,7 +29,7 @@
     <nav aria-label="语音任务">
       <a href="#asr" aria-current="page"><svg aria-hidden="true"><use href="#transcribe"/></svg>语音识别</a>
       <a href="#tts"><svg aria-hidden="true"><use href="#wave"/></svg>语音合成</a>
-      <a href="#voice"><svg aria-hidden="true"><use href="#play"/></svg>音色</a>
+      <a href="#voice"><svg aria-hidden="true"><use href="#library-icon"/></svg>音色库</a>
     </nav>
     <div class="local"><svg aria-hidden="true"><use href="#computer"/></svg>本地运行</div>
   </div>
@@ -69,7 +70,7 @@
             <div class="actions">
               <button class="action txt">下载 TXT</button>
               <button class="action toText">用于语音合成</button>
-              <button class="action toClone">用于音色克隆</button>
+              <button class="action toClone">用于创建音色</button>
             </div>
           </div>
         </section>
@@ -81,57 +82,84 @@
     <div class="workspace">
       <section class="panel controls">
         <label class="field">待合成文本
-          <textarea name="text" rows="5" maxlength="8192" required>傍晚的海面十分平静。远处，一艘白色的帆船正慢慢靠近码头。</textarea>
+          <textarea name="text" rows="4" maxlength="8192" required>傍晚的海面十分平静。远处，一艘白色的帆船正慢慢靠近码头。</textarea>
         </label>
-        <div class="picker">
-          <div class="row"><strong>音色</strong><div class="actions"><a class="action" href="#design">创建音色</a><a class="action" href="#voice">管理音色</a></div></div>
+        <div class="sound">
           <details class="choices">
-            <summary><span id="selection"></span><span class="action">选择音色</span></summary>
-            <div class="catalog"></div>
+            <summary>选择已有音色</summary>
+            <div class="options">
+              <div class="row">
+                <input type="search" placeholder="搜索音色名称" aria-label="搜索可选音色">
+                <a class="action" href="#voice">管理音色</a>
+              </div>
+              <div class="catalog"></div>
+            </div>
           </details>
+          <div class="selected row" hidden>
+            <strong id="selection"></strong>
+            <button class="action remove-voice">移除音色</button>
+          </div>
           <p class="hint" id="restriction"></p>
         </div>
       </section>
     </div>
   </article>
   <article id="voice" hidden>
-    <div class="intro"><h1>音色</h1></div>
-    <div class="row tabs">
-      <div class="actions"><a href="#voice">已有音色</a><a href="#design">音色设计</a><a href="#clone">音色克隆</a></div>
-      <a href="#tts" class="action">返回合成</a>
-    </div>
-    <section id="library" class="panel">
-      <div class="row">
-        <h2 tabindex="-1">已有音色</h2>
-        <div class="actions"><button class="action reload">刷新列表</button><button class="action import"><svg aria-hidden="true"><use href="#upload"/></svg>导入音色</button></div>
+    <div id="library">
+      <div class="intro">
+        <div class="actions"><h1>音色库</h1><span class="count hint"></span></div>
+        <div class="actions">
+          <button class="action import"><svg aria-hidden="true"><use href="#upload"/></svg>导入音色</button>
+          <a href="#create" class="primary">＋ 创建音色</a>
+        </div>
       </div>
-      <p class="feedback" role="status"></p>
-      <div class="catalog"></div>
-      <div class="actions foot"><a class="action" href="#design">按声音描述设计</a><a class="action" href="#clone">用参考录音克隆</a></div>
-    </section>
-    <div id="design" class="workspace" hidden>
-      <section class="panel controls">
-        <label class="field">声音描述<textarea rows="3" name="description" maxlength="8192" placeholder="例如，温暖清亮的青年女声，适合讲旅行故事"></textarea></label>
+      <section class="panel">
+        <h2 class="visually-hidden" tabindex="-1">本机已保存的音色</h2>
+        <div class="row toolbar">
+          <input type="search" placeholder="搜索音色名称" aria-label="搜索本机音色">
+          <button class="action reload">刷新列表</button>
+        </div>
+        <p class="feedback" role="status"></p>
+        <div class="catalog"></div>
       </section>
     </div>
-    <div id="clone" class="workspace" hidden>
+  </article>
+  <article id="create" hidden>
+    <a class="action back" href="#voice">← 返回音色库</a>
+    <div class="intro"><h1>创建音色</h1></div>
+    <div class="workspace">
       <section class="panel controls">
-        <div class="clone">
-          <h2>参考录音</h2>
-          <p class="hint">请使用已获授权的清晰单人语音，建议 5–10 秒。</p>
-          <div class="source"></div>
-          <label class="field">参考文本（选填）<textarea rows="2" name="reference" maxlength="8192" placeholder="与录音一致的原文，留空则只使用参考声音"></textarea></label>
-          <button class="action suggest">识别参考文本</button>
-          <div class="suggestion" hidden>
-            <strong>待核对的参考文本</strong>
-            <p class="text"></p>
-            <div class="actions"><button class="action adopt">采用文本</button><button class="action ignore">放弃</button></div>
-          </div>
-        </div>
+        <div class="sound"></div>
+        <label class="field">试听文本
+          <textarea name="text" rows="3" maxlength="8192" required>沿着海边的小径一直往前走，穿过那片松林，就能看见白色的灯塔。</textarea>
+        </label>
       </section>
     </div>
   </article>
 </main>
+<template id="sound">
+  <h2>声音</h2>
+  <div class="source"></div>
+  <small class="upload-hint">可拖入已获授权的单人录音，建议 5–10 秒。</small>
+  <div class="material" hidden>
+    <details class="caption">
+      <summary>参考文本（选填）</summary>
+      <label class="field"><span class="hint">填写录音原文，留空则只使用参考声音。带文本时 VoxCPM2 不支持表达指令。</span>
+        <textarea rows="2" name="reference" maxlength="8192" aria-label="参考文本" placeholder="手工填写，或识别后核对"></textarea>
+      </label>
+      <button class="action suggest">识别参考文本</button>
+      <div class="suggestion" hidden>
+        <strong>待核对的参考文本</strong>
+        <p class="text"></p>
+        <div class="actions"><button class="action adopt">采用文本</button><button class="action ignore">放弃</button></div>
+      </div>
+    </details>
+  </div>
+  <label class="field description"><span>声音描述（选填）</span>
+    <textarea rows="2" name="description" maxlength="8192" placeholder="例如，温暖清亮的青年女声，适合讲旅行故事"></textarea>
+  </label>
+  <p class="hint no-description" hidden>VoxCPM2 不支持叠加声音描述。移除当前声音后可继续编辑。</p>
+</template>
 <dialog aria-labelledby="dialogTitle">
   <h2 id="dialogTitle"></h2>
   <div class="body"></div>
@@ -140,7 +168,7 @@
 </dialog>
 <template id="speech">
   <label class="field">表达指令（选填）<input type="text" name="instruction" maxlength="8192" placeholder="例如，放慢语速，像在讲故事"></label>
-  <p class="hint no-instruction" hidden>带参考文本的音色不支持表达指令。已保留输入，本次不会提交。</p>
+  <p class="hint no-instruction" hidden>带参考文本时，VoxCPM2 不支持表达指令。已保留输入，本次不会提交。</p>
   <details class="advanced">
     <summary>高级设置</summary>
     <label class="steps">采样步数 <input type="range" name="steps" min="4" max="20" value="10"><output>10</output></label>

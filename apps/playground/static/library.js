@@ -5,21 +5,38 @@ const root = document.querySelector("#library");
 const selector = document.querySelector(".choices");
 const feedback = $(root, ".feedback");
 const privacy = "音色数据可用于复现声音，带参考文本的音色还包含该文本。请限制文件访问。";
-const limits = item => item.paired ? "带参考文本，不支持表达指令" : "支持表达指令";
+const limits = item => !item.controls.instruction ? "带参考文本，不支持表达指令" : "支持表达指令";
 const bytes = item => item.has_sample ? "试听样音" : "暂无样音 · 生成试听";
 
 export class Library {
-  constructor(onChange, device) {
+  constructor(onChange, device, maySelect, temporary) {
+    this.maySelect = maySelect;
+    this.temporary = temporary;
     this.onChange = onChange;
     this.device = device;
     this.request = 0;
     this.items = [];
     this.selection = null;
+    document.addEventListener("click", event => {
+      const menu = $(root,"details[open]");
+      if (menu && !menu.contains(event.target)) menu.open = false;
+    });
+    root.onkeydown = event => {
+      const menu = $(root,"details[open]");
+      if (event.key === "Escape" && menu) {
+        menu.open = false;
+        $(menu,"summary").focus();
+      }
+    };
     $(root, ".reload").onclick = () => this.refresh(true);
     $(root, ".import").onclick = () => this.import();
+    $(root,"input").oninput = () => this.draw(root);
+    $(selector,"input").oninput = () => this.draw(selector);
     selector.ontoggle = () => {
-      if (selector.open) this.refresh();
-      else this.stopSamples();
+      if (selector.open) {
+        this.draw(selector);
+        this.refresh();
+      } else this.stopSamples();
     };
   }
 
@@ -31,6 +48,7 @@ export class Library {
   }
 
   select(item) {
+    if (!this.maySelect(item)) return;
     this.selection = item;
     selector.open = false;
     this.onChange(true);
@@ -56,48 +74,69 @@ export class Library {
       this.error = error.message;
       this.items = [];
     }
-    this.draw($(root, ".catalog"), true);
-    this.draw($(selector, ".catalog"), false);
+    $(root,".count").textContent = this.error ? "" : "本机已保存 " + this.items.length + " 个";
+    this.draw(root);
+    this.draw(selector);
     this.onChange(false);
   }
 
-  draw(box, manage) {
+  draw(container) {
+    const manage = container === root;
+    const box = $(container, ".catalog");
+    const query = $(container,"input").value.trim().toLowerCase();
     release(box);
     box.replaceChildren();
-    if (!manage) {
-      box.append(button("不指定音色", () => this.select(null)));
-      if (this.selected?.token) {
-        box.append(element("p", this.selected.name + " · 当前会话", "hint"));
-      }
-    }
+    const all = manage ? this.items : [...this.temporary(), ...this.items];
+    const items = all.filter(item => item.name.toLowerCase().includes(query));
     if (this.error) {
       box.append(element("p",this.error,"error"), button("重新读取", () => this.refresh(true)));
-      return;
+    } else if (!items.length) {
+      box.append(element("p", query ? "没有匹配的音色，请清空搜索或更换关键词。" :
+        "尚无已保存音色。" + (manage ? "可创建新音色或导入 .siov 文件。" : "可前往音色库创建或导入。"), "empty"));
     }
-    if (!this.items.length) {
-      box.append(element("p","尚无已保存音色。可按描述设计、用录音克隆，或导入已有音色。","empty"));
-      return;
+    if (manage && items.length) {
+      const headings = element("div","","columns headings");
+      for (const label of ["音色","来源","使用限制","操作"]) headings.append(element("span",label));
+      box.append(headings);
     }
-    for (const item of this.items) {
+    for (const item of items) {
       const row = element("div","","entry");
-      const head = element("div","","row");
-      const info = element("div");
-      info.append(element("strong", item.name), element("p",item.source + " · " +
-        (item.unavailable ? "已损坏或不兼容" : "VoxCPM2 · " + limits(item)), "hint"));
+      const head = element("div","",manage ? "columns" : "row");
+      const info = element("div","","identity");
+      const title = element("div");
+      const restriction = item.unavailable ? "已损坏或不兼容" : limits(item);
+      title.append(element("strong",item.name), element("p",manage ? "VoxCPM2" :
+        (item.token ? "本次会话" : "已保存") + " · " + restriction,"hint"));
       const actions = element("div","","actions");
       if (!item.unavailable) {
-        actions.append(button(bytes(item), () => this.listen(box, row, item)),
-          button(manage ? "用于合成" : "选用", () => this.select(item), "choose"));
+        const listen = button(bytes(item), () => this.listen(box, row, item),item.has_sample ? "audition" : "action");
+        if (item.has_sample) {
+          listen.textContent = "▶";
+          listen.setAttribute("aria-label","试听 " + item.name);
+        }
+        info.append(listen);
+        actions.append(button(manage ? "用于合成" : "选用", () => this.select(item), "choose"));
       }
-      head.append(info,actions);
+      info.append(title);
+      head.append(info);
+      if (manage) {
+        const source = item.source === "音色克隆" ? (item.paired ? "录音和参考文本" : "参考音频") : item.source;
+        head.append(element("span",source),element("span",restriction,"hint"));
+      }
+      head.append(actions);
       row.append(head);
       if (manage) {
         const more = element("details");
-        more.append(element("summary","更多操作"));
+        more.name = "voice-operations";
+        const summary = element("summary","•••");
+        summary.setAttribute("aria-label",item.name + " · 更多操作");
+        summary.title = "更多操作";
+        more.append(summary);
         const options = element("div","","actions");
         options.append(button("重命名", () => this.change(item,false)));
         if (!item.unavailable) options.append(button("导出 .siov", () => this.export(item)));
         options.append(button("删除", () => this.change(item,true),"danger"));
+        options.onclick = () => more.open = false;
         more.append(options);
         actions.append(more);
       }
@@ -109,6 +148,11 @@ export class Library {
     this.stopSamples();
     const area = element("div","","sample");
     row.append(area);
+    if (item.token) {
+      player(area,item.blob,item.meta);
+      $(area,".round").click();
+      return;
+    }
     const progress = element("p",item.has_sample ? "读取样音…" : "正在生成临时试听，不会写入音色库。","hint");
     area.append(progress);
     try {
@@ -152,6 +196,8 @@ export class Library {
       const result = await post("lookup",{operation});
       if (!result.id) throw Error("尚未查到保存记录。请核对列表，原样重试不会重复写入。");
     }
+    $(root,"input").value = "";
+    $(selector,"input").value = "";
     await this.refresh(true);
   }
 
