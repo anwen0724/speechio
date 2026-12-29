@@ -1,7 +1,7 @@
 .venv/
 .runtime/
 artifacts/
-data/corpus/p0/
+/pytest-of-*/
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -19,8 +19,8 @@ AGENTS.md
 /.idea/
 /.codegraph/
 
-# 本机启动配置包含设备与绝对路径，不进入版本库。
-/config.toml
-/apps/web/config.toml
-/apps/web/.env
-/apps/web/data/
+# 本地配置和凭据不进入版本库。
+config.toml
+.env
+.env.*
+!.env.example

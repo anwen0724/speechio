@@ -57,7 +57,7 @@ audio.save("copy.wav")  # 原样保存，成功后替换已有目标；不会按
 [示例应用](apps/playground/)随源码提供，不包含在 SDK Wheel 中。使用装好相应可选依赖和 SpeechIO 的 Python，在仓库根目录运行：
 
 ```sh
-python tools/playground.py
+python -m apps.playground
 ```
 
 用本机浏览器打开 <http://127.0.0.1:8765/>，按 Ctrl+C 停止。可用 `--models .runtime/models` 指定包含两个模型子目录的根目录，`--device cuda` 设置默认设备，`--port 8766` 更换端口。首次调用加载所选模型，切换任务或设备后下一次执行会更换实例。只安装一项可选依赖也能试用对应页面。

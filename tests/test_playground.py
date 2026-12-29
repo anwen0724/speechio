@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 from apps.playground import server as playground
 from apps.playground.service import MAX_REQUEST, Playground, message
+from tools.verification import dynamic_imports
 
 from speechio import Audio, State
 from speechio._adapters import sensevoice
@@ -52,8 +53,9 @@ def encoded() -> str:
 
 
 def demo_imports(source: str) -> set[str]:
-    modules: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    modules = dynamic_imports(tree)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -74,7 +76,6 @@ def demo_imports(source: str) -> set[str]:
             ".server",
             ".service",
             ".library",
-            "apps.playground.server",
         }
     }
 
@@ -82,10 +83,14 @@ def demo_imports(source: str) -> set[str]:
 def test_demo_only_imports_public_api() -> None:
     files = list(Path(playground.__file__).parent.rglob("*.py"))
     assert files
-    for path in [*files, Path("tools/playground.py")]:
+    for path in [*files, *Path("examples").rglob("*.py")]:
         assert not demo_imports(path.read_text(encoding="utf-8")), path
     assert demo_imports("from speechio._api import synthesize") == {"speechio._api"}
     assert not demo_imports("from speechio import synthesize")
+    assert demo_imports("from importlib import import_module as load; load('voxcpm')") == {"voxcpm"}
+    assert demo_imports("import importlib as lib; lib.import_module('speechio._api')") == {
+        "speechio._api"
+    }
     assert demo_imports("import voxcpm; from speechio import _adapters") == {
         "voxcpm",
         "speechio._adapters",

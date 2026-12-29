@@ -30,8 +30,10 @@ uv pip install --python $py --index https://download.pytorch.org/whl/cu128 --no-
 uv pip install --python $py "dist/speechio-0.5.0-py3-none-any.whl[sensevoice,voxcpm]"
 uv pip check --python $py
 & $py -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-& $py tools/playground.py --device cuda
+& $py -m apps.playground --device cuda
 ```
+
+**更新同版本的本地构建。** 重新构建相同版本号的 Wheel 后，已有环境可能仍在使用旧代码。若依赖未变，在停止应用后运行 `uv pip install --python $py --offline --no-deps --reinstall-package speechio dist/speechio-0.5.0-py3-none-any.whl`，再执行 `uv pip check --python $py`。启动和检查使用同一个解释器，核对 `speechio.__file__` 和实际安装的模块，不能只看版本号。
 
 如果最后的可用性检查为 False，请检查驱动和 torch 构建，或主动改为 CPU。CPU 与 CUDA 共用同一套 API。若遇到内存不足，关闭不再使用的实例和占用资源的进程，不要自动重试或隐式换设备。宿主可在启动前设置 `TQDM_DISABLE=1` 减少模型进度条。模型库可能输出加载路径、设备和弃用提示，不要把含私有路径的终端信息公开。
 
@@ -49,4 +51,10 @@ python tools/verify_voxcpm.py .runtime/models/VoxCPM2 artifacts/listen --device 
 ```
 
 - 识别：分别用普通话和混读样本运行脚本，核对短语、识别单元与正文、各时间区间、粒度、来源、全零输入、选项拒绝、实例复用和关闭。已知自动识别应返回普通话时加 `--expected-language zh`；`--language` 只设置第二次转写的语言提示。另用 `examples/recognize.py` 加 `--timestamps` 对照原录音核查文字、标点与回听位置。
-- 合成：对照文稿试听一次性调用 `plain`、带指令的 `slow` 和同一实例在设计后不指定声音或选项的 `default-after-design`；以 `design` 的合成声音为参考，分别听 `ref`、`both` 和两个 `-reuse` 的正文、发音及声音相似性。只有拿到文件并不能说明克隆正确。随机生成存在差异，表达引导不保证精确速度、音色或相同波形。
+- 合成：对照文稿试听一次性调用 `plain`、带指令的 `slow` 和同一实例在设计后不指定声音或选项的 `default-after-design`；以 `design` 的合成声音为参考，分别听 `ref`、`both` 和两个 `-reuse` 的正文、发音及声音相似性。只有拿到文件并不能说明克隆正确。随机生成存在差异，表达引导不保证精确速度、音色或相同波形。试听至文件结束，记录停顿后的额外发声。
+
+### 两个本地模型联合验证
+
+在同时安装两个可选项且资源足够的环境，分别打开识别与合成实例。使用已保存的音色合成一句新文稿。确认实例处于 `BUSY` 后再次提交，应立即收到 `BusyError`。将首次结果直接交给识别实例，核对正文、时间信息及两个实例的状态。
+
+再次合成，任务占用期间请求关闭合成实例。检查进入 `CLOSING` 后拒绝新任务，在途调用仍能交付，随后转为 `CLOSED`。使用仍然打开的识别实例分别转写新音频的字节和第一次的音频快照，确认结果未被改写。若任务在观察到占用前结束，不能据此判定竞争路径已验证。
