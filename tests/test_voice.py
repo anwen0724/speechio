@@ -390,6 +390,26 @@ def test_unknown_format_damage_and_model_mismatch(
     assert not speaker.requests
 
 
+@pytest.mark.parametrize("failure", [MemoryError, RuntimeError])
+def test_voice_restore_resource_failure_is_not_corruption(
+    tmp_path: Path, speaker, recording: Audio, monkeypatch: pytest.MonkeyPatch, failure
+) -> None:
+    model = LocalModel(MODEL, tmp_path)
+    voice = create_voice(VoiceClone(recording), model=model)
+
+    def fail(payload):
+        raise failure("private")
+
+    with model.open() as instance, monkeypatch.context() as patch:
+        patch.setattr("safetensors.numpy.load", fail)
+        with pytest.raises(ExecutionError, match=failure.__name__) as error:
+            synthesize("ok", model=instance, voice=voice)
+        assert type(error.value) is ExecutionError and error.value.__context__ is None
+        assert instance.state == State.FAILED and not speaker.requests
+    assert synthesize("ok", model=model, voice=voice).frames == 7680
+    assert speaker.extractions == 1
+
+
 def test_reject_malformed_features_without_fallback(
     tmp_path: Path, speaker, recording: Audio
 ) -> None:

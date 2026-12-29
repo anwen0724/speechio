@@ -7,7 +7,7 @@ from typing import Any, TypeGuard
 import numpy as np
 from numpy.typing import NDArray
 
-from ..errors import CompatibilityError, InputError, ResultError
+from ..errors import CompatibilityError, DependencyError, ExecutionError, InputError, ResultError
 from ..voice import data
 from ..voice.contracts import Reference, VoiceData, VoiceSupport
 
@@ -120,12 +120,22 @@ def pack(model_id: str, arrays: Arrays) -> VoiceData:
 def unpack(model: Any, voice: VoiceData) -> Cache:
     with_text = voice.codec == VOICE.with_text_codec
     try:
-        arrays: Arrays = import_module("safetensors.numpy").load(data.payload(voice))
+        format_error = import_module("safetensors").SafetensorError
+        codec = import_module("safetensors.numpy")
+    except (ImportError, OSError):
+        raise DependencyError("OpenBMB/VoxCPM2 (local): cannot load safetensors") from None
+    try:
+        arrays: Arrays = codec.load(data.payload(voice))
         if arrays.keys() != (_WITH_TEXT if with_text else _REFERENCE):
             raise ValueError
         _validate_features(arrays)
         text = _decode_text(arrays["prompt_text"]) if with_text else None
-    except Exception:
+    except MemoryError:
+        raise ExecutionError(
+            "OpenBMB/VoxCPM2 (local): voice restoration failed (MemoryError); "
+            "free memory and reopen the instance"
+        ) from None
+    except (format_error, KeyError, ValueError, InputError):
         raise CompatibilityError("VoxCPM2: invalid or incompatible voice features") from None
     if text is not None:
         try:

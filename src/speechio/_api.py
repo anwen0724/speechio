@@ -1,7 +1,7 @@
 """Public task signatures. Configuration owns a one-shot instance; callers own open ones."""
 
 from ._runtime.create import LocalModel, using
-from ._runtime.lifecycle import Instance
+from ._runtime.lifecycle import Instance, model_boundary
 from .asr import Recognition
 from .asr import task as asr
 from .audio import Audio, AudioSource
@@ -11,6 +11,7 @@ from .voice import VoiceClone, VoiceData, VoiceDesign
 from .voice import task as voices
 
 
+@model_boundary
 def recognize(
     audio: AudioSource,
     *,
@@ -24,6 +25,7 @@ def recognize(
         return asr.run(instance, audio, language, timestamps, mix_down)
 
 
+@model_boundary
 def synthesize(
     text: str,
     *,
@@ -37,6 +39,7 @@ def synthesize(
         return tts.run(instance, text, voice, instruction, options)
 
 
+@model_boundary
 def create_voice(voice: VoiceClone, *, model: LocalModel | Instance) -> VoiceData:
     """Extract portable voice features from a reference, with or without its text."""
     with using(model) as instance:

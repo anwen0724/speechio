@@ -61,6 +61,36 @@ def test_concurrent_first_use_and_close_while_loading() -> None:
     assert instance.state is State.CLOSED
 
 
+@pytest.mark.parametrize("during", ["ready", "busy", "loading"])
+def test_interrupt_during_release_is_retryable(during: str) -> None:
+    class Interrupted(Resource):
+        def close(self) -> None:
+            super().close()
+            if self.releases == 1:
+                raise KeyboardInterrupt
+
+    backend = Interrupted()
+    instance = make_instance(backend)
+    with pytest.raises(KeyboardInterrupt) as interrupted:
+        if during == "busy":
+            with instance.acquire():
+                instance.close()
+        elif during == "loading":
+            backend.fail_load = True
+            instance.prepare()
+        else:
+            instance.prepare()
+            instance.close()
+    if during == "loading":
+        assert isinstance(interrupted.value.__context__, ConfigurationError)
+    assert instance.state == State.FAILED
+    with pytest.raises(ClosedError):
+        instance.prepare()
+    instance.close()
+    instance.close()
+    assert backend.releases == 2 and instance.state == State.CLOSED
+
+
 def test_setup_retry_reuse_and_fatal_failure() -> None:
     resource = Resource()
     resource.fail_load = True

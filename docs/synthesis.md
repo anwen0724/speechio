@@ -1,6 +1,6 @@
 # 让文本发声
 
-安装带 `voxcpm` 的 SpeechIO，准备 [OpenBMB/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的本地模型。保留原始说明、许可证和同一版本的文件。至少需要 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`model.safetensors`、`audiovae.pth`。使用本地分词器和模型库，不运行目录中的脚本。模型和素材只选可信来源。
+安装带 `voxcpm` 的 SpeechIO，准备 [OpenBMB/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的本地模型。保留原始说明、许可证和同一版本的文件。至少需要 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`model.safetensors`、`audiovae.pth`。使用本地分词器和模型库，不运行目录中的脚本。模型和素材只选可信来源。若准备时报告 `ConfigurationError`，即使文件齐全，也应检查权重是否完整且与配置匹配。修复原目录后，处于 `IDLE` 的实例可以重新 `prepare()`。
 
 ```python
 from speechio import LocalModel, VoxCPMOptions, synthesize
@@ -66,7 +66,7 @@ synthesize("岸边的灯亮了。", model=model, voice=loaded).save("next.wav")
 - **本地文件**：用 `voice.save(path)` 保存完整数据，成功后替换目标。用 `VoiceData(path)` 加载。推荐扩展名为 `.siov`。
 - **应用自己的存储**：把 `voice.data` 的完整字节写入数据库或其他存储。需要复用时，取出原字节传给 `VoiceData(data)`。名称、归属和样音由应用另行保存。
 
-保存和加载无需启动模型。加载时检查封装版本和完整性；`.model_id` 表示模型来源，`.codec` 表示特征格式。能加载不代表能用于所选模型，合成时还会检查来源和实际特征。不兼容时，请使用匹配的模型或从原素材重新创建。
+保存和加载无需启动模型。加载时检查封装版本和完整性；`.model_id` 表示模型来源，`.codec` 表示特征格式。能加载不代表能用于所选模型，合成时还会检查来源和实际特征。不兼容时，请使用匹配的模型或从原素材重新创建。若恢复音色时因内存不足收到 `ExecutionError`，请关闭实例，释放资源后重新打开，仍可用原文件重试。
 
 版本 1 封装上限为 1 MiB。`vox2-ref-1` 只含参考特征，`vox2-ref-text-1` 还含续接特征和参考文本，复用时仍不能附加表达指令。两种格式限于兼容权重和本地 VoxCPM2 接入，未设到期时间。文件未加密，请限制访问并仅加载可信来源的数据。
 

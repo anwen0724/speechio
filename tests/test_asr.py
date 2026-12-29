@@ -40,6 +40,17 @@ def audio() -> Audio:
     return Audio.from_samples(np.full(4800, 0.1), 24000)
 
 
+def test_recognition_debug_output_hides_unit_text(
+    config: LocalModel, audio: Audio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sensevoice, "_load", lambda settings: lambda *args: [RESPONSE])
+    result = recognize(audio, model=config, timestamps="token")
+    assert result.timestamps and result.timestamps[0].text == "你"
+    assert "你" not in repr(result) + repr(result.timestamps) + repr(result.timestamps[0])
+    assert "start_ms=0" in repr(result.timestamps[0])
+    assert result.timestamps[0] != TimeSpan("他", 0, 90)
+
+
 def test_reusable_session_and_one_shot(
     config: LocalModel, audio: Audio, monkeypatch: pytest.MonkeyPatch
 ) -> None:

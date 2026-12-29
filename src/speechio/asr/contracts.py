@@ -20,7 +20,7 @@ class RecognitionSupport:
 class TimeSpan:
     """A model-aligned unit relative to the start of the input recording."""
 
-    text: str
+    text: str = field(repr=False)
     start_ms: int
     end_ms: int
 

@@ -40,7 +40,7 @@ for unit in first.timestamps or ():
 
 - `None`：未请求时间，`time_unit` 和 `time_source` 也为 `None`。
 - `()`：已请求时间，但未识别到语音，没有可定位的文字。
-- 非空元组：每个 `TimeSpan` 包含识别单元的文本和相对原录音起点的 `start_ms`、`end_ms`。起点为 0 表示从录音开头回听。末单元在模型帧取整范围内收至原录音边界。
+- 非空元组：每个 `TimeSpan` 包含识别单元的文本和相对原录音起点的 `start_ms`、`end_ms`。默认打印时间单元只显示时间，读取文字请用 `.text`。起点为 0 表示从录音开头回听。末单元在模型帧取整范围内收至原录音边界。
 
 请求时间时，`time_unit="token"` 表示时间粒度，起止数值的单位是毫秒。`time_source` 区分模型对齐（`SenseVoiceSmall CTC`）与全零输入判断（`digital silence`）。保存全文直接使用 `result.text`，拼接识别单元可能丢失空格。模型未提供正文所需的时间对应关系时抛出 `ResultError`，不以空序列代替。
 

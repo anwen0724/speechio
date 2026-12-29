@@ -77,7 +77,24 @@ def _load(settings: Settings) -> Any:
         vae["out_sample_rate"],
     ) != ("voxcpm2", 8192, 4, 64, 16000, 48000):
         raise ConfigurationError(f"{_LOCAL}: incompatible configuration")
-    model = model_type.from_local(str(path), device=settings.device, optimize=False)
+
+    # VoxCPM 2.0.3 builds cls in from_local, then discards the result of
+    # load_state_dict(strict=False). Inspect that result on this instance
+    # only; optional buffers are not required model parameters.
+    class CheckedModel(model_type):
+        weights_checked = False
+
+        def load_state_dict(self, *args: Any, **kwargs: Any) -> Any:
+            report = model_type.load_state_dict(self, *args, **kwargs)
+            missing: set[str] = set(report.missing_keys)
+            if any(name in missing for name, _ in self.named_parameters()):
+                raise ConfigurationError(f"{_LOCAL}: missing required model parameters")
+            self.weights_checked = True
+            return report
+
+    model = CheckedModel.from_local(str(path), device=settings.device, optimize=False)
+    if not isinstance(model, CheckedModel) or not model.weights_checked:
+        raise ConfigurationError(f"{_LOCAL}: cannot verify loaded model parameters")
     if (
         str(model.device),
         model.sample_rate,
