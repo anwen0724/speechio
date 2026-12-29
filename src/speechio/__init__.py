@@ -8,7 +8,7 @@ from .errors import SpeechIOError
 if TYPE_CHECKING:
     from ._api import create_voice, recognize, synthesize
     from ._runtime.contracts import ModelSupport
-    from ._runtime.create import LocalModel, support
+    from ._runtime.create import LocalModel, list_models, support
     from ._runtime.lifecycle import Instance, State
     from .asr import Recognition, TimeSpan
     from .tts import VoxCPMOptions
@@ -28,6 +28,7 @@ __all__ = [
     "VoiceDesign",
     "VoxCPMOptions",
     "create_voice",
+    "list_models",
     "recognize",
     "support",
     "synthesize",
@@ -36,7 +37,7 @@ __all__ = [
 
 def __getattr__(name: str) -> object:
     # Importing a feature's data types must not assemble the entire SDK.
-    if name in {"support", "LocalModel"}:
+    if name in {"list_models", "support", "LocalModel"}:
         from ._runtime import create
 
         return getattr(create, name)

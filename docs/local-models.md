@@ -21,7 +21,9 @@
 | iic/SenseVoiceSmall | `sensevoice` | FunASR 1.3.1，torch、torchaudio 2.8.0，CPU 与 CUDA 12.8 构建的短段中文识别和对齐 |
 | OpenBMB/VoxCPM2 | `voxcpm` | voxcpm 2.0.3，Transformers 5.3.0，torch、torchaudio 2.8.0，torchcodec 0.7.0，safetensors 0.8.0。CPU 已试普通合成、克隆特征提取及带参考文本复用；完整合成专项验证用 CUDA 12.8 构建和 RTX 5060 Ti 16 GB |
 
-支持声明可用 `support(model_id)` 查看，设备选项为 `cpu` 和 `cuda`。仅列出可选择的后端，并不代表机器已满足条件。没有专门验证其他系统或 Python 版本。合成在 CPU 上可能需要几分钟。实际资源消耗受文本长度、设备、模型和并发实例数影响；请预留权重加载时的额外主机内存。没有固定延迟保证。
+准备权重前可用 [`list_models()`](runtime.md#查询支持的模型) 查看当前 SDK 支持的全部模型，用 `support(model_id)` 查询指定模型。两者列出的 `cpu` 和 `cuda` 是可选设备，不代表本机已满足运行条件。
+
+没有专门验证其他系统或 Python 版本。合成在 CPU 上可能需要几分钟。实际资源消耗受文本长度、设备、模型和并发实例数影响；请预留权重加载时的额外主机内存。没有固定延迟保证。
 
 ### 在仓库中运行
 

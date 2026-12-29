@@ -87,6 +87,17 @@ uv run --locked -m apps.playground --help
 
 ## 第一次转写和配音
 
+用 `list_models()` 列出当前 SDK 支持的模型。选中模型后，将它的 `model_id` 作为 `LocalModel` 的第一个参数。只安装基础包就能查询，无需先下载模型。
+
+```python
+from speechio import list_models
+
+for info in list_models():
+    print(info.model_id)
+```
+
+要按任务筛选或查看某个模型的设备、语言和音色能力，见[模型支持查询](docs/runtime.md#查询支持的模型)。
+
 先按[识别模型清单](docs/recognition.md)和[合成模型清单](docs/synthesis.md)准备要用的模型。以下路径相对于运行目录，项目内的权重放在 `.runtime/models/`，不进入 Git。可改用自己项目中的绝对路径。只需一个任务时，用对应可选依赖并运行对应部分。
 
 ```python

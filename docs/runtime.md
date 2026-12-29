@@ -21,6 +21,26 @@
 
 ## 先判断支持，再检查本机能否使用
 
+### 查询支持的模型
+
+用 `list_models() -> tuple[ModelSupport, ...]` 取得当前 SDK 版本支持的全部模型。每个模型标识只出现一次。按能力筛选后，直接把选中的 `model_id` 传给 `LocalModel`，无需猜测目录名或依赖返回顺序。
+
+```python
+from speechio import list_models
+
+for info in list_models():
+    if info.synthesis is not None:
+        print(info.model_id, info.devices)
+```
+
+已知模型标识时，`support(model_id) -> ModelSupport` 返回与列表中该项一致的支持信息。标识区分大小写，未找到时抛出 `ConfigurationError`。
+
+两个查询只读取 SDK 的支持声明。只安装基础包即可使用，不联网、不加载推理库或模型，也不扫描本地目录或探测设备。即使本机没有权重，列表仍包含该模型。
+
+### 选择并准备模型
+
+例如，查询识别模型是否支持所需的时间粒度，再准备实例并转写录音：
+
 ```python
 from speechio import LocalModel, State, recognize, support
 
@@ -35,7 +55,7 @@ if info.recognition and "token" in info.recognition.time_units:
     print(instance.state == State.CLOSED, result.text)
 ```
 
-`support(model_id) -> ModelSupport` 不加载可选库，不探测设备。由模型标识查支持声明，不从文件夹名猜测。模型标识区分大小写。0.5.0 只有以下两种本地接入：
+0.5.0 的两种本地接入分别提供以下能力：
 
 - `iic/SenseVoiceSmall`：`recognition` 提供 `languages`、`time_units`、`sample_rate`、`min_seconds`、`max_seconds`。
 - `OpenBMB/VoxCPM2`：`synthesis` 提供 `sample_rate`、`instruction`、`max_tokens`、`steps`（最少、最多）和 `default_steps`。其 `voice` 按用途列出声音条件：

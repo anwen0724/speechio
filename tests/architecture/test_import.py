@@ -16,9 +16,11 @@ def audit(event, args):
 
 sys.addaudithook(audit)
 import speechio
-from speechio import support
+from speechio import list_models, support
+assert list_models()
 assert support('iic/SenseVoiceSmall').recognition
-if {'torch', 'funasr', 'voxcpm', 'soxr'} & sys.modules.keys():
+if {'torch', 'torchaudio', 'funasr', 'voxcpm', 'soxr', 'safetensors',
+    'torchcodec', 'transformers'} & sys.modules.keys():
     raise RuntimeError("model dependency loaded during query")
 
 if events:

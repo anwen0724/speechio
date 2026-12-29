@@ -35,6 +35,10 @@ assert audio.samples()[0, 0] == 0.5
 audio.save("copy.wav")
 assert Path("copy.wav").read_bytes() == buffer.getvalue()
 assert not {"torch", "funasr", "voxcpm", "soxr"}.intersection(sys.modules)
+assert "list_models" in speechio.__all__
+models = speechio.list_models()
+assert {info.model_id for info in models} == {"iic/SenseVoiceSmall", "OpenBMB/VoxCPM2"}
+assert all(info == speechio.support(info.model_id) for info in models)
 model = speechio.LocalModel("iic/SenseVoiceSmall", Path.cwd())
 assert speechio.support(model.model_id).recognition is not None
 with model.open() as instance:

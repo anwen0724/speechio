@@ -6,10 +6,18 @@ from .._runtime.contracts import Backend, ModelSupport
 from ..errors import ConfigurationError
 from . import sensevoice, voxcpm
 
+type Binding = tuple[ModelSupport, Callable[[], Backend]]
 
-def lookup(model_id: str) -> tuple[ModelSupport, Callable[[], Backend]]:
-    if model_id == sensevoice.SUPPORT.model_id:
-        return sensevoice.SUPPORT, sensevoice.SenseVoice
-    if model_id == voxcpm.SUPPORT.model_id:
-        return voxcpm.SUPPORT, voxcpm.VoxCPM
+
+def bindings() -> tuple[Binding, ...]:
+    return (
+        (sensevoice.SUPPORT, sensevoice.SenseVoice),
+        (voxcpm.SUPPORT, voxcpm.VoxCPM),
+    )
+
+
+def lookup(model_id: str) -> Binding:
+    for info, build in bindings():
+        if info.model_id == model_id:
+            return info, build
     raise ConfigurationError("Unknown model; check the local model ID and spelling")

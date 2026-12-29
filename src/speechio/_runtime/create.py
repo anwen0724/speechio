@@ -5,10 +5,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .._adapters import lookup
+from .._adapters import bindings, lookup
 from ..errors import ConfigurationError
 from .contracts import ModelSupport, Settings
 from .lifecycle import Instance
+
+
+def list_models() -> tuple[ModelSupport, ...]:
+    """List all models supported by this SDK version, regardless of local availability."""
+    return tuple(info for info, _ in bindings())
 
 
 def support(model_id: str) -> ModelSupport:
