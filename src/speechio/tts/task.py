@@ -5,15 +5,10 @@ import numpy as np
 from .._runtime.lifecycle import Instance, check_available
 from ..audio import Audio
 from ..errors import InputError, ResultError, UnsupportedError
-from ..voice import VoiceClone, VoiceData, VoiceDesign
-from ..voice import task as voices
+from ._text import normalize
 from .contracts import Synthesizer, VoxCPMOptions
-
-
-def _text(value: object) -> str:
-    if not isinstance(value, str) or not value.strip() or "\0" in value:
-        raise InputError("Expected non-empty text without null characters")
-    return " ".join(value.split())
+from .voice import VoiceClone, VoiceData, VoiceDesign
+from .voice import task as voices
 
 
 def run(
@@ -27,18 +22,22 @@ def run(
     spec = instance.capabilities.synthesis
     if spec is None:
         raise UnsupportedError("The selected model does not support synthesis")
-    text = _text(text)
+    text = normalize(text, "target text")
     if instruction is not None:
         if not spec.instruction:
             raise UnsupportedError("Expression instructions are not supported")
-        instruction = _text(instruction)
+        instruction = normalize(instruction, "instruction")
     if options is not None:
         if type(options) is not VoxCPMOptions:
             raise UnsupportedError("Expected VoxCPMOptions")
         low, high = spec.steps
         if type(options.steps) is not int or not low <= options.steps <= high:
             raise InputError(f"Expected {low}-{high} synthesis steps")
-    description = _text(voice.description) if isinstance(voice, VoiceDesign) else None
+    description = (
+        normalize(voice.description, "voice description")
+        if isinstance(voice, VoiceDesign)
+        else None
+    )
     target = spec.prepare_target(text, description, instruction)
     selected = voices.prepare(instance, voice, instruction=instruction is not None)
     with instance.acquire() as engine:

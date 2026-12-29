@@ -3,6 +3,7 @@
 import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from zlib import crc32
@@ -21,6 +22,7 @@ from speechio import (
     create_voice,
     synthesize,
 )
+from speechio._adapters import voxcpm
 from speechio.errors import (
     BusyError,
     ClosedError,
@@ -31,7 +33,7 @@ from speechio.errors import (
     ResultError,
     UnsupportedError,
 )
-from speechio.voice.data import pack
+from speechio.tts.voice.data import pack
 
 MODEL = "OpenBMB/VoxCPM2"
 
@@ -41,7 +43,7 @@ def recording() -> Audio:
     return Audio.from_samples(np.ones(48000) * 0.1, 48000)
 
 
-@pytest.mark.parametrize("caption", [None, "一段私密的测试文本"])
+@pytest.mark.parametrize("caption", [None, "一段私密的测试文本", "  参考\n 文本  "])
 def test_direct_and_reusable_clone(
     tmp_path: Path,
     speaker,
@@ -73,7 +75,12 @@ def test_direct_and_reusable_clone(
     assert speaker.requests[2]["target_text"] == ("three" if caption else "(quiet)three")
     cache = speaker.requests[2]["prompt_cache"]
     assert cache["mode"] == ("ref_continuation" if caption else "reference")
-    assert cache.get("prompt_text") == caption
+    expected = " ".join(caption.split()) if caption else None
+    assert (
+        cache.get("prompt_text")
+        == speaker.requests[0]["prompt_cache"].get("prompt_text")
+        == expected
+    )
     direct = speaker.requests[0]["prompt_cache"]
     original = direct["ref_audio_feat"].numpy()
     assert not original.flags.c_contiguous and original[0, 0, 1] == 28
@@ -81,6 +88,25 @@ def test_direct_and_reusable_clone(
     if caption:
         np.testing.assert_array_equal(cache["audio_feat"].numpy(), direct["audio_feat"].numpy())
     assert data.data == loaded.data == path.read_bytes()
+
+
+def test_clone_conditions_are_specific_to_the_task(
+    tmp_path: Path, speaker, recording: Audio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    support = voxcpm.SUPPORT
+    assert support.voice is not None
+    voice = replace(support.voice, direct=("reference",), creation=("with_text",))
+    monkeypatch.setattr(voxcpm, "SUPPORT", replace(support, voice=voice))
+    missing = tmp_path / "unread.wav"
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        with pytest.raises(UnsupportedError):
+            synthesize("line", model=instance, voice=VoiceClone(missing, "caption"))
+        with pytest.raises(UnsupportedError):
+            create_voice(VoiceClone(missing), model=instance)
+        assert instance.state == State.IDLE and not speaker.extractions
+        synthesize("line", model=instance, voice=VoiceClone(recording))
+        data = create_voice(VoiceClone(recording, "caption"), model=instance)
+        assert data.codec == voice.with_text_codec and speaker.extractions == 2
 
 
 def test_cloning_boundaries(tmp_path: Path, speaker, recording: Audio) -> None:

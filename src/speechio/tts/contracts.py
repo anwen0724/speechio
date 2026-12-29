@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 from numpy.typing import NDArray
 
-from ..voice.contracts import PreparedVoice
+from .voice.contracts import PreparedVoice
 
 
 @dataclass(frozen=True, slots=True)

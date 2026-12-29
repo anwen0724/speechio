@@ -63,6 +63,8 @@ synthesize("岸边的灯亮了。", model=model, voice=loaded).save("next.wav")
 
 ## 保存和加载音色数据
 
+从 `speechio` 导入 `VoiceClone`、`VoiceDesign` 和 `VoiceData`。已有的版本 1 音色文件无需转换。
+
 - **本地文件**：用 `voice.save(path)` 保存完整数据，成功后替换目标。用 `VoiceData(path)` 加载。推荐扩展名为 `.siov`。
 - **应用自己的存储**：把 `voice.data` 的完整字节写入数据库或其他存储。需要复用时，取出原字节传给 `VoiceData(data)`。名称、归属和样音由应用另行保存。
 

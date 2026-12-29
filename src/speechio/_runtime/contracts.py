@@ -6,7 +6,7 @@ from typing import Protocol
 
 from ..asr.contracts import RecognitionSupport
 from ..tts.contracts import SynthesisSupport
-from ..voice.contracts import VoiceSupport
+from ..tts.voice.contracts import VoiceSupport
 
 
 @dataclass(frozen=True, slots=True)

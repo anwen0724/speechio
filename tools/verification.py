@@ -1,11 +1,48 @@
 """Small, independently testable checks used by the engineering entry points."""
 
+import ast
 import subprocess
 from collections import Counter
 from pathlib import Path
 
 from packaging.metadata import Metadata
 from packaging.requirements import Requirement
+
+
+def dynamic_imports(tree: ast.AST) -> set[str]:
+    """Collect literal dynamic imports, including aliases used in the SDK and examples."""
+    loaders = {"__import__", "import_module"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in {"importlib", "builtins"}:
+            loaders.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name in {"import_module", "__import__"}
+            )
+
+    dependencies: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (
+            (isinstance(func, ast.Name) and func.id in loaders)
+            or (isinstance(func, ast.Attribute) and func.attr in {"import_module", "__import__"})
+        ):
+            continue
+        name = (
+            node.args[0]
+            if node.args
+            else next((kw.value for kw in node.keywords if kw.arg == "name"), None)
+        )
+        if (
+            not isinstance(name, ast.Constant)
+            or not isinstance(name.value, str)
+            or name.value.startswith(".")
+        ):
+            raise ValueError("Review dynamic import target: expected an absolute literal name")
+        dependencies.add(name.value)
+    return dependencies
 
 
 def run_probe(python: Path, work: Path, *args: str | Path) -> None:

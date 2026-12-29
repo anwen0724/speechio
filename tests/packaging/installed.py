@@ -10,6 +10,7 @@ import numpy as np
 
 import speechio
 from speechio.errors import DependencyError
+from speechio.tts import voice as tts_voice
 
 dist = distribution("speechio")
 assert dist.version == sys.argv[1], f"Unexpected installed version: {dist.version}"
@@ -19,6 +20,10 @@ assert dist.metadata["License-Expression"] == "MIT"
 module = Path(speechio.__file__).resolve()
 assert module.is_relative_to(Path(sys.prefix).resolve()), f"Imported outside consumer: {module}"
 assert module.with_name("py.typed").is_file(), "Missing PEP 561 type marker"
+
+for name in ("VoiceClone", "VoiceData", "VoiceDesign"):
+    assert getattr(tts_voice, name) is getattr(speechio, name)
+assert "speechio.tts.task" not in sys.modules and "speechio.tts.voice.task" not in sys.modules
 
 buffer = io.BytesIO()
 with wave.open(buffer, "wb") as recording:

@@ -18,7 +18,7 @@ from ..errors import (
     SpeechIOError,
 )
 from ..tts.contracts import SynthesisSupport, VoxCPMOptions
-from ..voice.contracts import PreparedVoice, Reference, VoiceData
+from ..tts.voice.contracts import PreparedVoice, Reference, VoiceData
 from . import _vox_features as features
 
 

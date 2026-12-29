@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from zlib import crc32
 
-from .._files import read_bytes, save_bytes
-from ..errors import CompatibilityError
+from ..._files import read_bytes, save_bytes
+from ...errors import CompatibilityError
 
 _MAGIC = b"SIOV\x01"
 _LIMIT = 1 << 20

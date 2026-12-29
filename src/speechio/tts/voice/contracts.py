@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
-from ..audio import Audio, AudioSource
+from ...audio import Audio, AudioSource
 from .data import VoiceData as VoiceData
 
 

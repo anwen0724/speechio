@@ -8,8 +8,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..errors import CompatibilityError, DependencyError, ExecutionError, InputError, ResultError
-from ..voice import data
-from ..voice.contracts import Reference, VoiceData, VoiceSupport
+from ..tts.voice import data
+from ..tts.voice.contracts import Reference, VoiceData, VoiceSupport
 
 type Cache = dict[str, Any]
 type Arrays = dict[str, NDArray[Any]]

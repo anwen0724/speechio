@@ -7,8 +7,8 @@ from .asr import task as asr
 from .audio import Audio, AudioSource
 from .tts import VoxCPMOptions
 from .tts import task as tts
-from .voice import VoiceClone, VoiceData, VoiceDesign
-from .voice import task as voices
+from .tts.voice import VoiceClone, VoiceData, VoiceDesign
+from .tts.voice import task as voices
 
 
 @model_boundary

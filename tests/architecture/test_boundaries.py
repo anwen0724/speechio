@@ -7,35 +7,41 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
-from tools.verification import run_probe
+from tools.verification import dynamic_imports, run_probe
 
 ROOT = Path(__file__).resolve().parents[2] / "src"
-# Package names may import their own implementation; only these edges cross modules.
+# Cross-module edges name the permitted entry point, not its private children.
+AUDIO = {"audio", "audio.adapt"}
 SIBLINGS = {
-    "audio": set(),
-    "asr": {"audio", "_runtime.lifecycle"},
-    "tts": {"audio", "voice", "_runtime.lifecycle"},
-    "voice": {"audio", "_runtime.lifecycle"},
+    "asr": AUDIO | {"_runtime.lifecycle"},
+    "tts": AUDIO | {"tts.voice", "tts.voice.task", "tts.voice.contracts", "_runtime.lifecycle"},
+    "tts.voice": AUDIO | {"_runtime.lifecycle"},
+    "tts.voice.task": AUDIO | {"_runtime.lifecycle", "tts._text"},
     "_runtime.create": {"_adapters"},
-    "_runtime.lifecycle": set(),
-    "_runtime.contracts": {"asr.contracts", "tts.contracts", "voice.contracts"},
-    "_adapters": {
-        "audio",
+    "_runtime.contracts": {"asr.contracts", "tts.contracts", "tts.voice.contracts"},
+    "_adapters": AUDIO
+    | {
         "asr.contracts",
         "tts.contracts",
-        "voice.contracts",
-        "voice.data",
+        "tts.voice.contracts",
+        "tts.voice.data",
         "_runtime.contracts",
     },
-    "errors": set(),
-    "_files": set(),
 }
+
+
+def owner(module: str) -> str:
+    if module == "tts.voice" or module.startswith("tts.voice."):
+        return "tts.voice"
+    return module.split(".")[0]
 
 
 def allowed(source: str, target: str) -> bool:
     if not target.startswith("speechio."):
         if target == "speechio":
             return False
+        if target.split(".")[0] == "soxr":
+            return source == "speechio.audio.adapt"
         return target.split(".")[0] not in {
             "torch",
             "torchaudio",
@@ -51,41 +57,35 @@ def allowed(source: str, target: str) -> bool:
         return True
     if src in {"errors", "_files"}:
         return False
-    owner = src.split(".")[0]
-    if src == "voice.data":
+    if src == "tts.voice.data":
         return False
-    if src == "voice.contracts" and dst == "voice.data":
-        return True
+    if src == "tts.voice.contracts":
+        return dst in {"tts.voice.data", "audio"}
     if src == "tts.contracts":
-        return dst == "voice.contracts"
-    if dst.split(".")[0] == owner:
+        return dst == "tts.voice.contracts"
+    if owner(dst) == owner(src):
         if src == "_runtime.lifecycle":
             return dst == "_runtime.contracts"
         return not src.endswith(".contracts")
     if src.endswith(".contracts") and dst == "_runtime.lifecycle":
         return False
-    edges = SIBLINGS.get(src, SIBLINGS.get(owner, set()))
-    return any(dst == edge or dst.startswith(edge + ".") for edge in edges)
+    return dst in SIBLINGS.get(src, SIBLINGS.get(owner(src), set()))
 
 
 def imports(code: str, parent: str, modules: set[str]) -> set[str]:
-    result: set[str] = set()
-    for node in ast.walk(ast.parse(code)):
+    tree = ast.parse(code)
+    result = dynamic_imports(tree)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             result.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             name = resolve_name("." * node.level + (node.module or ""), parent)
             for alias in node.names:
                 child = f"{name}.{alias.name}"
+                # A private helper on a package is not necessarily a submodule.
+                if name.startswith("speechio.") and alias.name.startswith("_"):
+                    result.add(child)
                 result.add(child if child in modules else name)
-        elif isinstance(node, ast.Call) and node.args:
-            func = node.func
-            if (isinstance(func, ast.Name) and func.id in {"import_module", "__import__"}) or (
-                isinstance(func, ast.Attribute) and func.attr == "import_module"
-            ):
-                assert isinstance(node.args[0], ast.Constant), "Review dynamic import target"
-                assert isinstance(node.args[0].value, str)
-                result.add(node.args[0].value)
     return result
 
 
@@ -113,12 +113,34 @@ def test_dependency_graph() -> None:
         ("from speechio import recognize", False),
         ("from ..tts import task", False),
         ("import_module('funasr')", False),
+        ("import soxr", False),
+        ("from ..audio._wav import declared_frames", False),
+        ("from ..audio import _check_shape as check", False),
+        ("from ..audio import _wav", False),
+        ("from ..audio.adapt import mono_samples", True),
+        (
+            "from importlib import import_module as load; load('speechio._adapters.sensevoice')",
+            False,
+        ),
+        ("import importlib as lib; lib.import_module('speechio.audio')", True),
         ("from .._runtime.lifecycle import Instance", True),
     ],
 )
 def test_check_distinguishes_legal_and_illegal_asr_edges(code: str, ok: bool) -> None:
-    (dep,) = imports(code, "speechio.asr", {"speechio._adapters.sensevoice"})
-    assert allowed("speechio.asr.task", dep) is ok
+    deps = imports(code, "speechio.asr", {"speechio._adapters.sensevoice"})
+    assert deps and all(allowed("speechio.asr.task", dep) for dep in deps) is ok
+
+
+def test_dynamic_imports_and_audio_ownership() -> None:
+    assert allowed("speechio.audio.adapt", "soxr")
+    assert allowed("speechio.audio", "speechio.audio._wav")
+    assert not allowed("speechio.tts.voice.task", "soxr")
+    assert not allowed("speechio.tts.voice.task", "speechio.audio._wav")
+    assert imports(
+        "from importlib import import_module as load; load(name='torch')", "speechio.asr", set()
+    ) == {"importlib", "torch"}
+    with pytest.raises(ValueError, match="dynamic import"):
+        imports("from importlib import import_module as load; load(target)", "speechio.asr", set())
 
 
 def test_initialization_is_one_way(tmp_path: Path) -> None:
@@ -133,7 +155,7 @@ assert 'speechio._runtime.create' not in sys.modules
 assert 'speechio._adapters' not in sys.modules
 assert 'speechio.asr.task' not in sys.modules
 assert 'speechio.tts.task' not in sys.modules
-assert 'speechio.voice.task' not in sys.modules
+assert 'speechio.tts.voice.task' not in sys.modules
 print('SPEECHIO_PROBE_COMPLETE')
 """,
     )
@@ -142,14 +164,18 @@ print('SPEECHIO_PROBE_COMPLETE')
 @pytest.mark.parametrize(
     ("source", "target", "ok"),
     [
-        ("tts.contracts", "voice.contracts", True),
-        ("tts.contracts", "voice.task", False),
-        ("voice.contracts", "voice.data", True),
-        ("voice.contracts", "voice.task", False),
-        ("voice.task", "tts.contracts", False),
+        ("tts.task", "tts.voice.task", True),
+        ("tts.voice.task", "tts._text", True),
+        ("tts.voice.data", "tts._text", False),
+        ("tts.voice.task", "tts.task", False),
+        ("tts.contracts", "tts.voice.contracts", True),
+        ("tts.contracts", "tts.voice.task", False),
+        ("tts.voice.contracts", "tts.voice.data", True),
+        ("tts.voice.contracts", "tts.voice.task", False),
+        ("tts.voice.task", "tts.contracts", False),
         ("_adapters.voxcpm", "tts.contracts", True),
-        ("_adapters._vox_features", "voice.data", True),
-        ("_adapters.voxcpm", "voice.task", False),
+        ("_adapters._vox_features", "tts.voice.data", True),
+        ("_adapters.voxcpm", "tts.voice.task", False),
     ],
 )
 def test_synthesis_edges(source: str, target: str, ok: bool) -> None:

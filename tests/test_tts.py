@@ -31,8 +31,8 @@ def test_each_request_has_its_own_controls_and_audio(tmp_path: Path, speaker) ->
         first = synthesize(
             "First\nline",
             model=instance,
-            voice=VoiceDesign("warm"),
-            instruction="quiet",
+            voice=VoiceDesign(" warm\n voice "),
+            instruction="  very\tquiet ",
             options=VoxCPMOptions(steps=4),
         )
         speaker.samples.fill(0.25)
@@ -42,7 +42,7 @@ def test_each_request_has_its_own_controls_and_audio(tmp_path: Path, speaker) ->
     assert first.subtype == "FLOAT" and first.samples()[0] == 1
     assert second.samples()[0] == 0.25 and instance.state is State.CLOSED
     special, normal = speaker.requests
-    assert special["target_text"] == "(warm, quiet)First line"
+    assert special["target_text"] == "(warm voice, very quiet)First line"
     assert special["inference_timesteps"] == 4 and not special["retry_badcase"]
     assert normal["target_text"] == "Next" and normal["prompt_cache"] is None
     assert normal["inference_timesteps"] == 10
