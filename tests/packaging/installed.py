@@ -1,10 +1,13 @@
 """Run only with the consumer interpreter created by tools/verify_package.py."""
 
+import io
 import sys
+import wave
 from importlib.metadata import distribution
 from pathlib import Path
 
 import speechio
+from speechio.errors import DependencyError
 
 dist = distribution("speechio")
 assert dist.version == sys.argv[1], f"Unexpected installed version: {dist.version}"
@@ -14,5 +17,36 @@ assert dist.metadata["License-Expression"] == "MIT"
 module = Path(speechio.__file__).resolve()
 assert module.is_relative_to(Path(sys.prefix).resolve()), f"Imported outside consumer: {module}"
 assert module.with_name("py.typed").is_file(), "Missing PEP 561 type marker"
+
+buffer = io.BytesIO()
+with wave.open(buffer, "wb") as recording:
+    recording.setparams((1, 2, 16000, 0, "NONE", ""))
+    recording.writeframes(b"\0@" * 160)
+audio = speechio.Audio(buffer.getvalue())
+assert audio.sample_rate == 16000 and audio.duration == 0.01
+assert audio.samples()[0, 0] == 0.5
+audio.save("copy.wav")
+assert Path("copy.wav").read_bytes() == buffer.getvalue()
+assert not {"torch", "funasr", "voxcpm", "soxr"}.intersection(sys.modules)
+model = speechio.LocalModel("iic/SenseVoiceSmall", Path.cwd())
+assert speechio.support(model.model_id).recognition is not None
+with model.open() as instance:
+    try:
+        instance.prepare()
+    except DependencyError as error:
+        assert model.model_id in str(error) and "local" in str(error)
+    else:
+        raise AssertionError("Base install unexpectedly loaded a real model")
+tts = speechio.LocalModel("OpenBMB/VoxCPM2", Path.cwd())
+assert speechio.support(tts.model_id).synthesis is not None
+assert speechio.support(tts.model_id).voice is not None
+assert not {"torch", "funasr", "voxcpm", "safetensors", "soxr"}.intersection(sys.modules)
+try:
+    speechio.synthesize("Hello", model=tts)
+except DependencyError as error:
+    assert tts.model_id in str(error) and "local" in str(error)
+else:
+    raise AssertionError("Base install unexpectedly loaded VoxCPM")
+assert audio.samples()[0, 0] == 0.5
 print(f"Installed speechio {dist.version}: {module}", file=sys.stderr)
 print("SPEECHIO_PROBE_COMPLETE")

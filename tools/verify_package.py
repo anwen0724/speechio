@@ -94,9 +94,45 @@ def verify(work: Path, wheelhouse: Path | None) -> None:
     consumer = work / "consumer"
     venv.create(consumer, with_pip=True)
     python = consumer / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    pip = [python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check"]
-    links = ["--find-links", wheelhouse] if wheelhouse else []
-    run(work, *pip, "install", "--no-index", "--only-binary=:all:", *links, wheel)
+    pip = [python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir"]
+    if wheelhouse is None:
+        # Fetch the locked base wheels separately. The consumer installation
+        # remains offline and must resolve from the published wheel metadata.
+        wheelhouse = work / "wheels"
+        constraints = work / "base.txt"
+        run(
+            ROOT,
+            uv,
+            "export",
+            "--no-cache",
+            "--frozen",
+            "--no-default-groups",
+            "--no-emit-project",
+            "--quiet",
+            "--output-file",
+            constraints,
+        )
+        run(
+            work,
+            *pip,
+            "download",
+            "--require-hashes",
+            "--only-binary=:all:",
+            "--dest",
+            wheelhouse,
+            "-r",
+            constraints,
+        )
+    run(
+        work,
+        *pip,
+        "install",
+        "--no-index",
+        "--only-binary=:all:",
+        "--find-links",
+        wheelhouse,
+        wheel,
+    )
     run(work, *pip, "check")
     probe = shutil.copy2(ROOT / "tests" / "packaging" / "installed.py", work)
     run_probe(python, work, probe, version)
