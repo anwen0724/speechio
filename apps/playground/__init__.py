@@ -1,0 +1,1 @@
+"""SpeechIO local example application."""

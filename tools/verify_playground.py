@@ -1,0 +1,122 @@
+"""Check the running local Playground in Chrome without submitting any model task.
+
+Use a separate Python environment with Playwright installed. This probe uses
+temporary, synthesized PCM data. It never sends a local path or real recording.
+"""
+
+import argparse
+import io
+import wave
+from importlib import import_module
+from typing import Any
+
+
+def sample(seconds: int, channels: int) -> dict[str, object]:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as stream:
+        stream.setparams((channels, 2, 16000, 0, "NONE", ""))
+        stream.writeframes(b"\0\0" * 16000 * channels * seconds)
+    return {"name": f"{seconds}.wav", "mimeType": "audio/wav", "buffer": buffer.getvalue()}
+
+
+def verify(page: Any, port: int) -> None:
+    page.set_default_timeout(10000)
+    page.goto(f"http://127.0.0.1:{port}/")
+    page.wait_for_selector("#asr:not([hidden])")
+    page.set_input_files("#asr .file", sample(2, 2))
+    page.wait_for_selector("#asr .chosen:not([hidden])")
+    if not page.locator("#asr .primary").is_disabled():
+        raise RuntimeError("Did not require explicit mixing")
+    page.check("#asr input[name=mix]")
+    if "mix_down=True" not in page.locator("#asr code").text_content():
+        raise RuntimeError("Mixing choice missing from Python example")
+    page.click("#asr .round")
+    page.wait_for_function("() => document.querySelector('#asr audio').currentTime > 0")
+    # Replacing a playing element can deliver a stale timeupdate after the swap.
+    page.set_input_files("#asr .file", sample(3, 1))
+    page.wait_for_selector("#asr .filename:text-is('3.wav')")
+    page.wait_for_function("() => document.querySelector('#asr audio').readyState >= 1")
+    if not page.locator("#asr .clock").text_content().endswith(" / 0:03.0"):
+        raise RuntimeError("Duration overwritten by previous recording")
+    if "mix_down" in page.locator("#asr code").text_content():
+        raise RuntimeError("Previous recording's settings leaked")
+    page.click("nav a[href='#tts']")
+    page.click("#tts a[href='#design']")
+    page.fill("#design textarea[name=description]", "Warm")
+    page.click(".tabs a[href='#clone']")
+    page.fill("#clone input[name=instruction]", "quiet")
+    page.fill("#clone textarea[name=reference]", "example")
+    if not page.locator("#clone input[name=instruction]").is_disabled():
+        raise RuntimeError("Instruction is still enabled with reference text")
+    if "instruction=" in page.locator("#clone .controls code").text_content():
+        raise RuntimeError("Disabled instruction still sent")
+    page.fill("#clone textarea[name=reference]", "")
+    if 'instruction="quiet"' not in page.locator("#clone .controls code").text_content():
+        raise RuntimeError("Instruction draft not restored")
+    # Only simulate the model answer; the form, transfer and player remain real.
+    page.click("nav a[href='#asr']")
+    page.route(
+        "**/asr",
+        lambda route: route.fulfill(
+            json={
+                "text": "<sample>",
+                "language": "en",
+                "source": "test",
+                "units": [["sample", 500, 1000]],
+            }
+        ),
+        times=1,
+    )
+    page.click("#asr .primary")
+    page.click("#asr .toText")
+    page.keyboard.press("Escape")
+    if page.locator("#tts textarea").input_value() == "<sample>":
+        raise RuntimeError("Cancelling transfer replaced the draft")
+    page.focus("#asr .toText")
+    page.keyboard.press("Enter")
+    page.click("dialog .confirm")
+    page.wait_for_selector("#tts:visible")
+    page.click("#tts a[href='#design']")
+    page.click(".tabs a[href='#tts']")
+    if page.locator("#tts textarea").input_value() != "<sample>":
+        raise RuntimeError("Lost the transferred draft")
+    page.click("nav a[href='#asr']")
+    page.route(
+        "**/asr",
+        lambda route: route.fulfill(
+            json={"text": "", "language": None, "source": None, "units": []}
+        ),
+        times=1,
+    )
+    page.click("#asr .primary")
+    page.wait_for_selector("#asr .text:has-text('未识别到语音')")
+    if page.locator("#asr .toText").is_visible() or page.locator("#asr .units button").count():
+        raise RuntimeError("Silent input left a stale transfer or timestamp")
+    for width in (1280, 768, 390):
+        page.set_viewport_size({"width": width, "height": 850})
+        for tab in ("tts", "voice", "design", "clone", "asr"):
+            page.click(f"{'nav' if tab in ('asr', 'tts', 'voice') else '.tabs'} a[href='#{tab}']")
+            page.wait_for_selector(f"#{tab}:visible")
+            if page.evaluate("document.documentElement.scrollWidth > window.innerWidth"):
+                raise RuntimeError(f"Horizontal overflow on {tab} at {width}px")
+    page.click("nav a[href='#asr']")
+    page.wait_for_selector("#asr .filename:text-is('3.wav')")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    with import_module("playwright.sync_api").sync_playwright() as api:
+        browser = api.chromium.launch(channel="chrome")
+        try:
+            verify(browser.new_page(), args.port)
+        finally:
+            browser.close()
+    print(
+        "Verified local playback, replacement, navigation, transcript handoff and Python examples"
+    )
+
+
+if __name__ == "__main__":
+    main()

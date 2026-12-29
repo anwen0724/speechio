@@ -10,8 +10,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKS = (
-    ("ruff", "format", "--check", "src", "tests", "tools"),
-    ("ruff", "check", "src", "tests", "tools"),
+    ("ruff", "format", "--check", "src", "tests", "tools", "apps", "examples", "typings"),
+    ("ruff", "check", "src", "tests", "tools", "apps", "examples", "typings"),
     ("pyright",),
 )
 
