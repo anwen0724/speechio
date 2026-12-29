@@ -5,8 +5,10 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+from packaging.markers import Marker
 from packaging.metadata import Metadata
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 
 def dynamic_imports(tree: ast.AST) -> set[str]:
@@ -68,6 +70,25 @@ def check_files(
             f"{archive.name}: missing={sorted(missing)}, unexpected={sorted(extra)}, "
             f"duplicates={sorted(duplicates)}"
         )
+
+
+def release_requirements(base: list[str], optional: dict[str, list[str]]) -> list[Requirement]:
+    # One published requirement can be split across several platform indexes in uv.lock.
+    requirements = [Requirement(item) for item in base]
+    for extra, entries in optional.items():
+        for entry in entries:
+            requirement = Requirement(entry)
+            condition = f'extra == "{canonicalize_name(extra)}"'
+            if requirement.marker:
+                condition = f"({requirement.marker}) and {condition}"
+            requirement.marker = Marker(condition)
+            requirements.append(requirement)
+    for requirement in requirements:
+        if requirement.url:
+            raise ValueError(
+                f"Review non-registry dependency before installation: {requirement.name}"
+            )
+    return requirements
 
 
 def check_dependencies(

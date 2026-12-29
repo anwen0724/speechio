@@ -14,32 +14,22 @@ from zipfile import ZipFile
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from verification import check_dependencies, check_files, run_probe
+from verification import check_dependencies, check_files, release_requirements, run_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def release_requirements() -> list[Requirement]:
-    # uv run --locked checks pyproject.toml first. Use its normalized declarations,
-    # not the installed versions, transitive dependencies or development groups.
+def check_registry_sources() -> None:
     with (ROOT / "uv.lock").open("rb") as lock:
         (project,) = (p for p in tomllib.load(lock)["package"] if p["name"] == "speechio")
-    requirements = []
     for entry in project["metadata"].get("requires-dist", []):
-        if entry.keys() - {"name", "extras", "specifier", "marker"}:
+        if entry.keys() - {"name", "extras", "specifier", "marker", "index"}:
             raise ValueError(f"Review non-registry dependency before installation: {entry['name']}")
-        text = entry["name"]
-        if entry.get("extras"):
-            text += "[" + ",".join(entry["extras"]) + "]"
-        text += entry.get("specifier", "")
-        if entry.get("marker"):
-            text += "; " + entry["marker"]
-        requirements.append(Requirement(text))
-    return requirements
 
 
-def verify_contents(sdist: Path, wheel: Path, version: str, extras: set[str]) -> None:
-    requirements = release_requirements()
+def verify_contents(
+    sdist: Path, wheel: Path, version: str, requirements: list[Requirement], extras: set[str]
+) -> None:
     # Review new data file types explicitly before distributing them.
     src = ROOT / "src"
     package = {
@@ -80,16 +70,17 @@ def verify(work: Path, wheelhouse: Path | None) -> None:
     with (ROOT / "pyproject.toml").open("rb") as config:
         project = tomllib.load(config)["project"]
     version = project["version"]
-    extras: set[str] = {
-        canonicalize_name(name) for name in project.get("optional-dependencies", {})
-    }
+    check_registry_sources()
+    optional = project.get("optional-dependencies", {})
+    requirements = release_requirements(project.get("dependencies", []), optional)
+    extras: set[str] = {canonicalize_name(name) for name in optional}
 
     artifacts = work / "artifacts"
     # Without --wheel, uv builds the sdist first and uses it as the wheel source.
     run(ROOT, uv, "build", "--no-cache", "--no-sources", "-o", artifacts)
     (sdist,) = artifacts.glob("*.tar.gz")
     (wheel,) = artifacts.glob("*.whl")
-    verify_contents(sdist, wheel, version, extras)
+    verify_contents(sdist, wheel, version, requirements, extras)
 
     consumer = work / "consumer"
     venv.create(consumer, with_pip=True)

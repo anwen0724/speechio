@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
-from tools.verification import check_dependencies, check_files, run_probe
+from tools.verification import check_dependencies, check_files, release_requirements, run_probe
 
 
 def test_early_success_is_not_completion(tmp_path: Path) -> None:
@@ -42,13 +42,26 @@ Requires-Dist: codec; extra == 'wav'
 
 
 def test_declared_runtime_and_optional_requirements() -> None:
-    check_dependencies(Path("example.whl"), METADATA, REQUIREMENTS, {"wav"})
+    expected = release_requirements(["audio_core>=2"], {"wav": ["codec"]})
+    assert expected == REQUIREMENTS
+    check_dependencies(Path("example.whl"), METADATA, expected, {"wav"})
+
+
+def test_optional_dependency_keeps_its_platform_condition() -> None:
+    (req,) = release_requirements([], {"wav": ['codec; sys_platform == "win32"']})
+    assert req.marker is not None
+    assert req.marker.evaluate({"extra": "wav", "sys_platform": "win32"})
+    assert not req.marker.evaluate({"extra": "", "sys_platform": "win32"})
+    assert not req.marker.evaluate({"extra": "wav", "sys_platform": "linux"})
+    with pytest.raises(ValueError, match="non-registry"):
+        release_requirements([], {"wav": ["codec @ file:///local/codec.whl"]})
 
 
 @pytest.mark.parametrize(
     "metadata",
     [
         METADATA + b"Requires-Dist: pytest\n",
+        METADATA.replace(b"codec;", b"codec @ https://example.invalid/codec.whl ;"),
         METADATA.replace(b"; extra == 'wav'", b""),
         METADATA.replace(b"Provides-Extra: wav\n", b""),
         METADATA.replace(b">= 2", b">= 3"),
