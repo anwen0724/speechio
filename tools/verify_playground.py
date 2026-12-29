@@ -62,12 +62,34 @@ def verify(page: Any, port: int) -> None:
                 "text": "<sample>",
                 "language": "en",
                 "source": "test",
-                "units": [["sample", 500, 1000]],
+                "units": [["<sample>", 1500, 2000]],
             }
         ),
         times=1,
     )
     page.click("#asr .primary")
+    page.click("#asr .transcript summary")
+    page.locator("#asr audio").evaluate(
+        """audio => audio.addEventListener('seeking', () => {
+          audio.dataset.seekTarget = String(audio.currentTime);
+        }, {once: true})"""
+    )
+    page.click("#asr .units button")
+    page.wait_for_function("() => document.querySelector('#asr audio').currentTime > 1.6")
+    page.wait_for_function("() => document.querySelector('#asr audio').dataset.seekTarget")
+    position = page.locator("#asr audio").evaluate("audio => Number(audio.dataset.seekTarget)")
+    if abs(position - 1.5) > 0.1:
+        raise RuntimeError("Playback did not seek to the selected unit")
+    page.click("#asr .round")
+    # Pausing before play() settles cancels playback; it isn't a format error.
+    page.locator("#asr .units button").evaluate(
+        """button => {
+          button.click();
+          document.querySelector('#asr .round').click();
+        }"""
+    )
+    if page.locator("#asr .preview .error").is_visible():
+        raise RuntimeError("Pausing a pending seek reported a playback failure")
     page.click("#asr .toText")
     page.keyboard.press("Escape")
     if page.locator("#tts textarea").input_value() == "<sample>":

@@ -58,10 +58,12 @@ export function player(box, blob, meta) {
   button.onclick = async () => {
     if (!audio.paused) return audio.pause();
     pauseAll();
+    notice(error, "");
     try {
       await audio.play();
-      notice(error, "");
-    } catch {
+    } catch (cause) {
+      // Pausing or replacing a pending playback rejects its play() promise.
+      if (cause.name === "AbortError") return;
       notice(error, "浏览器无法播放这段音频，请检查格式和播放权限。");
     }
   };

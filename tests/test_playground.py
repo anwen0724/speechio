@@ -103,6 +103,9 @@ def test_ui_modes_use_public_tasks_and_release_previous_model(
     data = {"file": encoded, "device": "cpu", "language": "zh", "timing": True}
     result = app.run("asr", data)
     assert result["text"] == "test" and result["units"] == [["test", 0, 300]]
+    assert result["language"] == "zh" and result["source"] == "SenseVoiceSmall CTC"
+    plain = app.run("asr", data | {"timing": False})
+    assert plain["text"] == "test" and plain["units"] == [] and plain["source"] is None
     previous = app.instance
     assert previous is not None
     clone = {
