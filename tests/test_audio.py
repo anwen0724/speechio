@@ -65,28 +65,6 @@ def test_reject_oversized_input_before_read(tmp_path: Path) -> None:
         Audio(path)
 
 
-def test_save_failure_preserves_existing_file_and_allows_retry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = tmp_path / "existing.wav"
-    target.write_bytes(b"previous")
-    audio = Audio(pcm())
-
-    def fail_replace(src: Path, dst: Path) -> None:
-        assert src.read_bytes() == pcm()
-        assert dst == target
-        raise PermissionError
-
-    with monkeypatch.context() as patch:
-        patch.setattr("os.replace", fail_replace)
-        with pytest.raises(StorageError, match="PermissionError"):
-            audio.save(target)
-    assert target.read_bytes() == b"previous"
-    assert list(tmp_path.iterdir()) == [target]
-    audio.save(target)
-    assert target.read_bytes() == pcm()
-
-
 def test_unwritable_destination_fails_without_retry_or_deletion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

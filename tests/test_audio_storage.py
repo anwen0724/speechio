@@ -60,6 +60,8 @@ def test_failed_save_is_not_visible(
                 raise OSError("close")
 
     def refuse(src: Path, dst: Path) -> None:
+        assert src.read_bytes() == output.data
+        assert dst == target
         raise PermissionError("private content")
 
     with monkeypatch.context() as patch:
@@ -70,7 +72,9 @@ def test_failed_save_is_not_visible(
         with pytest.raises(StorageError) as error:
             output.save(target)
     assert "private content" not in str(error.value)
-    if failure != "replace":
+    if failure == "replace":
+        assert "PermissionError" in str(error.value)
+    else:
         [fd] = descriptors
         with pytest.raises(OSError):
             os.fstat(fd)
