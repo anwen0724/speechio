@@ -57,13 +57,11 @@ def _storage_error(exc: OSError | sqlite3.Error) -> FormError:
 
 
 def paired(voice: VoiceData) -> bool:
-    spec = support(TTS).voice
-    if (
-        not spec
-        or voice.model_id != TTS
-        or voice.codec not in (spec.reference_codec, spec.with_text_codec)
-    ):
+    info = support(TTS)
+    spec = info.voice
+    if spec is None:
         raise CompatibilityError("Incompatible voice")
+    info.check_synthesis(voice=voice)
     return voice.codec == spec.with_text_codec and not spec.instruction_with_text
 
 

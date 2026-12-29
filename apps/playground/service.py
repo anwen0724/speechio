@@ -17,9 +17,8 @@ from speechio import (
     LocalModel,
     SpeechIOError,
     State,
-    VoiceClone,
     VoiceData,
-    VoiceDesign,
+    VoiceReference,
     VoxCPMOptions,
     create_voice,
     recognize,
@@ -327,31 +326,36 @@ class Playground:
     ) -> dict[str, Any]:
         steps = data.get("steps")
         limits = instance.capabilities.synthesis
-        if not limits or type(steps) is not int or not limits.steps[0] <= steps <= limits.steps[1]:
+        if (
+            not limits
+            or limits.steps is None
+            or type(steps) is not int
+            or not limits.steps[0] <= steps <= limits.steps[1]
+        ):
             raise FormError("请检查采样步数是否为允许范围内的整数。")
         instruction = text_field(data, "instruction")
         if "(" in instruction or ")" in instruction:
             raise FormError("请去掉表达指令中的半角括号。")
         text = text_field(data, "text")
-        voice: VoiceDesign | VoiceData | None = None
+        voice: VoiceData | None = None
+        description = None
         take = None
         token = text_field(data, "token")
         if task == "design":
             description = text_field(data, "description")
             if "(" in description or ")" in description:
                 raise FormError("请去掉声音描述中的半角括号。")
-            voice = VoiceDesign(description)
         elif task == "clone":
             audio = recording(data.get("file"))
             reference = text_field(data, "reference")
             design = data.get("from_design") is True
             if design and reference:
                 raise FormError("从试听克隆时不能附加参考文本。")
-            if reference and instruction:
-                raise UnsupportedError("Cannot combine reference text with instructions")
-            voice = create_voice(
-                VoiceClone(audio, reference or None, mix_down=mix(data, audio)), model=instance
+            material = VoiceReference(audio, reference or None, mix_down=mix(data, audio))
+            instance.capabilities.check_synthesis(
+                reference=material, instruction=instruction or None
             )
+            voice = create_voice(model=instance, reference=material)
             take = Take(voice, "音色设计 · 从试听克隆" if design else "音色克隆")
         elif task == "preview":
             take = session.get(token)
@@ -370,6 +374,7 @@ class Playground:
                 text,
                 model=instance,
                 voice=voice,
+                description=description,
                 instruction=instruction or None,
                 options=VoxCPMOptions(steps=steps),
             )

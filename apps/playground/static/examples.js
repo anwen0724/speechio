@@ -19,28 +19,27 @@ function python(data) {
   }
   let imports = "LocalModel, synthesize, VoxCPMOptions";
   let preparation = "";
-  let voice = "";
+  let selection = "";
   if (data.mode === "design") {
-    imports += ", VoiceDesign";
-    voice = "VoiceDesign(" + q(data.description) + ")";
+    selection = "description=" + q(data.description);
   } else if (data.choice === "saved") {
     imports += ", VoiceData";
     note.push("先从已有音色导出「" + data.name + "」，命名为 voice.siov。");
-    voice = 'VoiceData("voice.siov")';
+    selection = 'voice=VoiceData("voice.siov")';
   } else if (data.material) {
-    imports += ", VoiceClone, VoiceData, create_voice";
-    const text = recording.reference ? ", reference_text=" + q(recording.reference) : "";
-    preparation = "reference = VoiceClone(" + q(file) + text + mix + ")\n" +
-      "voice = create_voice(reference, model=model)\n" +
+    imports += ", VoiceReference, VoiceData, create_voice";
+    const text = recording.reference ? ", text=" + q(recording.reference) : "";
+    preparation = "reference = VoiceReference(" + q(file) + text + mix + ")\n" +
+      "voice = create_voice(model=model, reference=reference)\n" +
       'voice.save("created.siov")\n';
-    voice = 'VoiceData("created.siov")';
+    selection = 'voice=VoiceData("created.siov")';
     note.push("会写入 created.siov（可复现声音）。");
   }
   const output = file.toLowerCase() === "speechio.wav" ? "speechio-out.wav" : "speechio.wav";
   note.push("写入 " + output + "，请避免覆盖同名文件。");
   const code = "from speechio import " + imports + "\n\n" + setup + preparation +
     "audio = synthesize(\n    " + q(data.text) + ",\n    model=model," +
-    (voice ? "\n    voice=" + voice + "," : "") +
+    (selection ? "\n    " + selection + "," : "") +
     (data.instruction ? "\n    instruction=" + q(data.instruction) + "," : "") +
     "\n    options=VoxCPMOptions(steps=" + data.steps + "),\n)\naudio.save(" + q(output) + ")";
   return {code, note};

@@ -58,9 +58,15 @@ def verify(page: Any, port: int, storage: Path) -> None:
     page.click(".choices button:text-is('不指定音色')")
     page.click("#tts a[href='#design']")
     page.fill("#design textarea[name=description]", "Warm")
+    design = page.locator("#design .controls code").text_content()
+    assert 'description="Warm"' in design and "voice=" not in design
     page.click(".tabs a[href='#clone']")
     page.fill("#clone input[name=instruction]", "quiet")
     page.fill("#clone textarea[name=reference]", "example")
+    clone = page.locator("#clone .controls code").text_content()
+    assert 'VoiceReference("speech.wav", text="example")' in clone
+    assert "create_voice(model=model, reference=reference)" in clone
+    assert 'voice=VoiceData("created.siov")' in clone
     if not page.locator("#clone input[name=instruction]").is_disabled():
         raise RuntimeError("Instruction is still enabled with reference text")
     if "instruction=" in page.locator("#clone .controls code").text_content():
