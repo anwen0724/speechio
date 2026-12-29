@@ -1,0 +1,68 @@
+# 选择本地模型并管理实例
+
+公共入口从 `speechio` 导入，异常从 `speechio.errors` 导入。音频、转写、合成和音色数据分别见 [Audio](../README.md#读取和保存音频)、[识别](recognition.md)、[合成与音色](synthesis.md)。
+
+## 在任务间传递完整音频
+
+| 接口 | 约定 |
+| --- | --- |
+| `Audio(source)` | `str` 或 `pathlib.Path` 指向本地普通文件，`bytes` 为包含文件头的完整音频。构造时读取独立快照和元信息，不接收裸 PCM 字节 |
+| `Audio.from_samples(samples, sample_rate)` | NumPy float32 / float64，按帧排列，一维为单声道，二维为（帧数，声道数）。采样必须有限；掩码数组须由应用先处理缺失值并转换为普通数组。采样率为正整数 Hz，返回相同浮点精度的 WAV |
+| `data`、`format`、`subtype` | 完整编码字节、实际容器或格式、采样编码。例如 WAV 与 FLOAT，不能仅凭扩展名推断 |
+| `sample_rate`、`channels`、`frames`、`duration` | 采样率（Hz）、声道数、每声道帧数、时长（秒）。帧数乘声道数为标量采样总数 |
+| `samples()` | 解码为独立的二维 float64 数组；单声道也是（帧数，1）。不可解码或非有限值抛出 `InputError` |
+| `save(path)` | 写出原编码字节，不按扩展名转码。成功返回 `None`；不会创建缺失的父目录 |
+
+能从文件结构判定的截断在读取时报告。读取成功后，查看属性和原样保存不要求完整解码。仅在解码时才发现的损坏会使取采样或准备任务输入失败，原编码字节仍可取出和保存。
+
+例如，`recognize(synthesize(text, model=speaker), model=listener)` 通过内存直接传递。仍须满足[识别时长限制](recognition.md#输入与选择)，识别结果不能代替试听。应用无须为了传给模型而先保存到磁盘。
+
+## 先判断支持，再检查本机能否使用
+
+```python
+from speechio import LocalModel, State, recognize, support
+
+info = support("iic/SenseVoiceSmall")
+print(info.library, info.devices)
+if info.recognition and "token" in info.recognition.time_units:
+    local = LocalModel(info.model_id, ".runtime/models/SenseVoiceSmall", device="cpu")
+    with local.open() as instance:
+        instance.prepare()
+        print(instance.device, instance.state, instance.capabilities.model_id)
+        result = recognize("speech.wav", model=instance, timestamps="token")
+    print(instance.state == State.CLOSED, result.text)
+```
+
+`support(model_id) -> ModelSupport` 不加载可选库，不探测设备。由模型标识查支持声明，不从文件夹名猜测。模型标识区分大小写。0.5.0 只有以下两种本地接入：
+
+- `iic/SenseVoiceSmall`：`recognition` 提供 `languages`、`time_units`、`sample_rate`、`min_seconds`、`max_seconds`。
+- `OpenBMB/VoxCPM2`：`synthesis` 提供 `sample_rate`、`instruction`、`max_tokens`、`steps`（最少、最多）和 `default_steps`；`voice` 提供 `design`、参考音频的 `sample_rate`、`min_seconds`、`max_seconds`、两种克隆的 `reference_codec`、`with_text_codec` 及 `instruction_with_text`。
+
+不具备的任务对应字段为 `None`。向任务明确传入语言、时间粒度、声音或控制组合，就是要求满足这些条件，不会自动换用其他条件。加载前不能仅靠支持声明判断驱动、内存、权重和分词结果是否符合要求。
+
+## 谁打开，谁关闭
+
+`LocalModel(model_id, directory, device="cpu")` 是不可变的配置。选用 `cuda` 需要相符的 PyTorch 和驱动，不可用时不会退回 CPU。用配置直接调用会在此次任务结束时关闭。对多段任务使用 `with local.open() as instance:`，或在 `finally` 中 `instance.close()`。不同实例独立加载，注意内存及显存占用。
+
+`open()` 核对标识、设备选项和目录，得到 `Instance`。其 `.capabilities` 是所选接入的支持范围，`.device` 是选定设备，`.state` 是即时状态。对同一实例的提交和关闭不用自行加锁，但状态查询不预留资源。用 `prepare()` 提前加载，或由第一次有效调用加载。
+
+| State | 应用如何处理 |
+| --- | --- |
+| IDLE | 尚未加载，或初始化失败后已清理。修正缺失资源后可重新准备 |
+| READY | 已加载，可继续提交 |
+| BUSY | 初始化或任务正在占用，重复使用立即报忙，不排队 |
+| CLOSING | 已拒绝新任务，待正在执行的调用结束后释放 |
+| CLOSED | 已释放。重复关闭无副作用；新任务须打开新实例 |
+| FAILED | 无法保证安全复用，关闭并重建。若关闭失败，检查资源并重试关闭 |
+
+关闭释放实例持有的模型引用，不清空宿主全局分配器缓存，不撤销正在执行的任务。已交付的录音、音色数据和识别结果独立有效。
+
+## 按异常处理恢复，不匹配消息文本
+
+所有 SDK 异常继承 `SpeechIOError`。用具体类型决定下一步：
+
+- `InputError`、`UnsupportedError`、`CompatibilityError`：分别修正内容或参数、改用支持的任务或组合、使用兼容的音色数据。不会自行退回到其他声音。
+- `StorageError`：检查读写目标、权限、磁盘，必要时另存。保存成功才会替换目标。若保存失败且临时文件清理也失败，异常会同时说明保存失败原因和目标目录中的残留风险。排除故障后可用原快照重试。
+- `ConfigurationError`、`DependencyError`：检查模型标识、目录、文件、设备及当前 Python 的依赖；改变配置后重新打开。
+- `BusyError`：由应用选择稍后再试或使用另一个实例。`ClosedError`：实例已进入关闭流程或不再可用。
+- `ResultError`：模型响应无法交付，属于 `ExecutionError` 的子类，须先捕获；若实例仍就绪可调整输入。`ExecutionError`：执行或释放失败，核对状态，关闭受影响的实例。出错不会自动改用其他模型或联网上传。

@@ -1,0 +1,65 @@
+# 让文本发声
+
+安装带 `voxcpm` 的 SpeechIO，准备 [OpenBMB/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的本地模型。保留原始说明、许可证和同一版本的文件。至少需要 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`model.safetensors`、`audiovae.pth`。使用本地分词器和模型库，不运行目录中的脚本。模型和素材只选可信来源。
+
+```python
+from speechio import LocalModel, VoxCPMOptions, synthesize
+
+model = LocalModel("OpenBMB/VoxCPM2", ".runtime/models/VoxCPM2")
+with model.open() as speaker:
+    first = synthesize("风慢慢停了。", model=speaker)
+    second = synthesize(
+        "雨还在下。", model=speaker,
+        instruction="放慢语速，轻声讲故事", options=VoxCPMOptions(steps=10),
+    )
+first.save("first.wav")
+second.save("second.wav")
+```
+
+## 一次合成一段
+
+`synthesize(text, *, model, voice=None, instruction=None, options=None) -> Audio`。省略声音即可普通合成，传模型配置会在返回前释放一次性实例。长稿由应用拆成适当的段落，复用实例可以省去反复加载。每段独立指定声音、指令及选项，上一段不会设置下一段的声音。先试听，再决定是否替换已有文件。
+
+- 返回完整的 48 kHz 单声道 float32 WAV。可直接传给 `recognize`，也可读取 `.data`。没有检测到模型正常结束的依据、波形不完整或全零时抛出 `ResultError`。普通合成没有固定说话人。模型可能读错文字、漏读、偏离预期声音，甚至生成非语音；有一次短句搭配“轻快而温柔”指令时未听到目标句。使用完整语句、明确“用……语气说话”，并试听确认。SDK 不擅自调用识别模型判断内容或重做。
+- `instruction` 是语速、语气、情绪、风格的自然语言提示，不是精确倍速。留空时传 `None`，不要传空字符串。描述和指令不加半角括号，SDK 会按模型约定添加。不要把模型指令写到正文起始的括号里。
+- `VoxCPMOptions(steps=10)` 是模型专属能力，整数 4–20。步数影响速度和听感，建议先用默认值。
+- SDK 合并连续空白，拒绝空文本、空字符、保留序列 `<|` 及无效 Unicode。目标（含描述、指令和分隔符）与参考文本分别最多 8192 字符、2000 个模型文本单元。还须满足 8192 的模型上下文及生成预算。字符数不等于模型单元数；过长时自行缩短。SDK 不自动拆分、改写数字或反复重试。
+
+## 指定声音
+
+以下代码沿用上面的 `model`。先按描述合成，也可用已有授权的独白替换这段合成参考。带文本时先听清并核对录音实际说了什么。
+
+```python
+from speechio import VoiceClone, VoiceData, VoiceDesign, create_voice
+
+text = "傍晚的海面十分平静。远处，一艘白色的帆船正慢慢靠近码头。"
+with model.open() as speaker:
+    reference = synthesize(text, model=speaker, voice=VoiceDesign("低沉的男中音"))
+    direct = synthesize("海风吹过灯塔。", model=speaker,
+                        voice=VoiceClone(reference), instruction="平静地说")
+    direct.save("clone.wav")
+    voice = create_voice(VoiceClone(reference, reference_text=text), model=speaker)
+voice.save("narrator.siov")
+
+# 在另一个实例中复用，不再需要原始录音
+loaded = VoiceData("narrator.siov")
+synthesize("岸边的灯亮了。", model=model, voice=loaded).save("next.wav")
+```
+
+| 传给 voice 的内容 | 结果 | 可同时指定 instruction | 可用 create_voice 提取数据 |
+| --- | --- | --- | --- |
+| `VoiceDesign(description)` | 按声音描述生成，不保证下次是同一声音 | 是 | 否 |
+| `VoiceClone(reference_audio)` | 只用参考声音 | 是 | 是 |
+| `VoiceClone(reference_audio, reference_text)` | 同时用参考声音及续接条件，不拼入参考录音 | 否 | 是 |
+| `VoiceData` | 复用已提取的特征 | 与提取方式相同 | 无须再提取 |
+
+参考音频可用 `Audio`、路径或已编码文件字节。建议一段 5–10 秒清晰、无伴奏的单人语音，接受 0.16–30 秒，自动适配 16 kHz。多声道只在明确指定 `VoiceClone(..., mix_down=True)` 时混音。仅在你有权这样使用声音时进行克隆。
+
+`create_voice(voice, *, model) -> VoiceData` 接受两种 `VoiceClone`。直接合成不输出音色数据，重复传同一克隆输入会重新提取。`VoiceData(path_or_bytes)` 读取已保存的完整数据，`.model_id` 是模型来源，`.codec` 是特征格式，`.data` 为完整字节；`.save(path)` 成功后替换目标。版本 1 封装上限 1 MiB，本版的 `vox2-ref-1` 与 `vox2-ref-text-1` 仅用于相同兼容权重及本地 VoxCPM2 接入，未设到期时间，不保证跨模型或未来格式通用。加载时检查版本和损坏，使用时再检查来源和特征；不兼容时用正确模型或从原素材重建。文件包含声音特征，带文本模式还含原文，未加密，请限制访问。
+
+可运行示例（会写入输出目录）：
+
+```sh
+python examples/synthesize.py .runtime/models/VoxCPM2 artifacts/read
+python examples/voice.py .runtime/models/VoxCPM2 artifacts/narration
+```
