@@ -3,7 +3,7 @@
 import json
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,10 +18,24 @@ from ..errors import (
     SpeechIOError,
 )
 from ..tts.contracts import SynthesisSupport, VoxCPMOptions
-from ..voice.contracts import PreparedVoice, Reference, VoiceData, VoiceDesign
+from ..voice.contracts import PreparedVoice, Reference, VoiceData
 from . import _vox_features as features
 
-_SYNTHESIS = SynthesisSupport(48000, True, 2000, (4, 20), VoxCPMOptions().steps)
+
+class _VoxSynthesis(SynthesisSupport):
+    __slots__ = ()
+
+    @staticmethod
+    def prepare_target(text: str, description: str | None, instruction: str | None) -> str:
+        controls = [c for c in (description, instruction) if c is not None]
+        if any("(" in c or ")" in c for c in controls):
+            raise InputError("VoxCPM2: omit parentheses in voice description and instruction")
+        target = f"({', '.join(controls)}){text}" if controls else text
+        features.check_text(target)
+        return target
+
+
+_SYNTHESIS = _VoxSynthesis(48000, True, features.MAX_TEXT_TOKENS, (4, 20), VoxCPMOptions().steps)
 SUPPORT = ModelSupport(
     "OpenBMB/VoxCPM2", "voxcpm==2.0.3", ("cpu", "cuda"), synthesis=_SYNTHESIS, voice=features.VOICE
 )
@@ -79,17 +93,8 @@ def _load(settings: Settings) -> Any:
     return model
 
 
-def _target(text: str, voice: PreparedVoice, instruction: str | None) -> str:
-    controls: list[str] = []
-    if isinstance(voice, VoiceDesign):
-        controls.append(voice.description)
-    if instruction is not None:
-        controls.append(instruction)
-    if any("(" in c or ")" in c for c in controls):
-        raise InputError("VoxCPM2: omit parentheses in voice description and instruction")
-    target = f"({', '.join(controls)}){text}" if controls else text
-    features.check_text(target)
-    return target
+def _is_tuple(value: object) -> TypeGuard[tuple[Any, ...]]:
+    return isinstance(value, tuple)
 
 
 def _generate(model: Any, target: str, voice: PreparedVoice, steps: int) -> NDArray[np.float32]:
@@ -99,29 +104,38 @@ def _generate(model: Any, target: str, voice: PreparedVoice, steps: int) -> NDAr
     budget = min(6 * size + 10, 2000)
     cache = None
     if isinstance(voice, Reference):
-        cache = features.extract(model, voice)
+        cache, _ = features.extract(model, voice)
     elif isinstance(voice, VoiceData):
-        cache = features.unpack(voice)
+        cache = features.unpack(model, voice)
     if cache is not None:
         prompt = cache.get("prompt_text", "")
         length = len(model.text_tokenizer(prompt + target)) + 1
         length += len(cache["ref_audio_feat"]) + 2 + len(cache.get("audio_feat", ()))
         if length + budget > 8192:
             raise InputError(f"{_LOCAL}: combined input exceeds model context")
-    wav, _, generated = model.generate_with_prompt_cache(
+    response = model.generate_with_prompt_cache(
         target_text=target,
         prompt_cache=cache,
         inference_timesteps=steps,
         max_len=2000,
         retry_badcase=False,
     )
-    count = generated.shape[0]
+    if not _is_tuple(response) or len(response) != 3:
+        raise ResultError(f"{_LOCAL}: malformed synthesis response")
+    wav, _, generated = response
+    shape = getattr(generated, "shape", ())
+    if not _is_tuple(shape) or not shape or type(shape[0]) is not int:
+        raise ResultError(f"{_LOCAL}: missing generation length")
+    count = shape[0]
     if count >= budget:
         raise ResultError(f"{_LOCAL}: generation limit reached; try a shorter text")
-    if count < 1 or wav.shape != (1, count * 7680):
+    if count < 1 or getattr(wav, "shape", None) != (1, count * 7680):
         raise ResultError(f"{_LOCAL}: incomplete waveform")
-    samples: NDArray[np.float32] = wav.squeeze(0).cpu().numpy()
-    if samples.dtype != np.float32:
+    try:
+        samples: NDArray[np.float32] = wav.squeeze(0).cpu().numpy()
+    except (AttributeError, TypeError, ValueError):
+        raise ResultError(f"{_LOCAL}: malformed waveform") from None
+    if samples.dtype != np.float32 or samples.shape != (count * 7680,):
         raise ResultError(f"{_LOCAL}: unexpected waveform format")
     return samples
 
@@ -142,7 +156,8 @@ class VoxCPM:
 
     def create_voice(self, reference: Reference) -> VoiceData:
         try:
-            return features.pack(SUPPORT.model_id, features.extract(self._model, reference))
+            _, arrays = features.extract(self._model, reference)
+            return features.pack(SUPPORT.model_id, arrays)
         except SpeechIOError:
             raise
         except Exception as exc:
@@ -152,12 +167,10 @@ class VoxCPM:
 
     def synthesize(
         self,
-        text: str,
+        target: str,
         voice: PreparedVoice,
-        instruction: str | None,
         options: VoxCPMOptions | None,
     ) -> NDArray[np.float32]:
-        target = _target(text, voice, instruction)
         try:
             return _generate(self._model, target, voice, (options or VoxCPMOptions()).steps)
         except SpeechIOError:

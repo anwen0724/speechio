@@ -1,6 +1,11 @@
 """Exercise reference, continuation and voice compatibility through the public entry points."""
 
+import sys
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from zlib import crc32
 
 import numpy as np
 import pytest
@@ -16,7 +21,16 @@ from speechio import (
     create_voice,
     synthesize,
 )
-from speechio.errors import CompatibilityError, InputError, UnsupportedError
+from speechio.errors import (
+    BusyError,
+    ClosedError,
+    CompatibilityError,
+    DependencyError,
+    ExecutionError,
+    InputError,
+    ResultError,
+    UnsupportedError,
+)
 from speechio.voice.data import pack
 
 MODEL = "OpenBMB/VoxCPM2"
@@ -90,14 +104,281 @@ def test_cloning_boundaries(tmp_path: Path, speaker, recording: Audio) -> None:
         assert speaker.extractions == 1
 
 
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize(
+    "damage", ["nonfinite", "missing", "wrong_length", "bad_mode", "not_cache"]
+)
+def test_bad_extraction_never_reaches_generation(
+    tmp_path: Path, speaker, recording: Audio, direct: bool, damage: str
+) -> None:
+    original = speaker.build_prompt_cache
+
+    def broken(**kwargs):
+        cache = original(**kwargs)
+        if damage == "nonfinite":
+            cache["ref_audio_feat"].values.fill(np.nan)
+        elif damage == "missing":
+            del cache["audio_feat"]
+        elif damage == "wrong_length":
+            cache["audio_feat"].values = cache["audio_feat"].values[:-1]
+        elif damage == "bad_mode":
+            cache["mode"] = "reference"
+        else:
+            return None
+        return cache
+
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        speaker.build_prompt_cache = broken
+        clone = VoiceClone(recording, "private reference")
+        with pytest.raises(ResultError) as error:
+            if direct:
+                synthesize("new", model=instance, voice=clone)
+            else:
+                create_voice(clone, model=instance)
+        assert not speaker.requests and "private" not in str(error.value)
+        assert instance.state is State.READY
+        speaker.build_prompt_cache = original
+        synthesize("new", model=instance, voice=clone)
+        assert len(speaker.requests) == 1
+
+
+def test_reference_token_limit_on_both_sides_of_storage(
+    tmp_path: Path, speaker, recording: Audio
+) -> None:
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        long = "a" * 2001
+        with pytest.raises(InputError):
+            create_voice(VoiceClone(recording, long), model=instance)
+        assert not speaker.extractions
+        array = np.ones((1, 4, 64), dtype=np.float32)
+        payload = save(
+            {
+                "ref_audio_feat": array,
+                "audio_feat": array.copy(),
+                "prompt_text": np.frombuffer(long.encode(), dtype=np.uint8),
+            }
+        )
+        data = VoiceData(pack(MODEL, "vox2-ref-text-1", payload).data)
+        with pytest.raises(CompatibilityError):
+            synthesize("new", model=instance, voice=data)
+        assert not speaker.requests
+        valid = create_voice(VoiceClone(recording, long[:-1]), model=instance)
+        synthesize("new", model=instance, voice=valid)
+        assert len(speaker.requests) == 1 and speaker.extractions == 1
+
+
+def test_combined_token_budget_includes_both_feature_sequences(
+    tmp_path: Path, speaker, recording: Audio
+) -> None:
+    # 1 second -> 7 groups per sequence. Reserve 1 + 2 markers, both sets of
+    # groups and min(6 * 400 + 10, 2000) generated positions. Tokenization at
+    # the boundary is deliberately different from summing two token counts.
+    available = 8192 - 3 - 2 * 7 - 2000
+    sizes = {
+        "prompt": 100,
+        "ok": 400,
+        "long": 400,
+        "promptok": available,
+        "promptlong": available + 1,
+    }
+    speaker.text_tokenizer = lambda text: range(sizes[text])
+    clone = VoiceClone(recording, "prompt")
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        data = create_voice(clone, model=instance)
+        for voice in (clone, data):
+            with pytest.raises(InputError):
+                synthesize("long", model=instance, voice=voice)
+            synthesize("ok", model=instance, voice=voice)
+        assert [call["target_text"] for call in speaker.requests] == ["ok", "ok"]
+
+
+def test_authorization_and_exact_reference_boundaries(tmp_path: Path, speaker) -> None:
+    opposite = Audio.from_samples(np.tile([0.5, -0.5], (2560, 1)), 16000)
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        clone = VoiceClone(opposite, mix_down=True)
+        with pytest.raises(InputError):
+            synthesize("new", model=instance, voice=clone)
+        with pytest.raises(InputError):
+            create_voice(clone, model=instance)
+        assert not speaker.extractions and instance.state is State.IDLE
+        for frames in (2560, 480000):
+            valid = VoiceClone(Audio.from_samples(np.full(frames, 0.1), 16000))
+            data = create_voice(valid, model=instance)
+            synthesize("new", model=instance, voice=data)
+            synthesize("new", model=instance, voice=valid)
+        assert len(speaker.requests) == 4
+
+
+def test_loading_is_independent_of_file_and_instance(
+    tmp_path: Path, speaker, recording: Audio
+) -> None:
+    source = create_voice(VoiceClone(recording), model=LocalModel(MODEL, tmp_path))
+    path = tmp_path / "source.siov"
+    source.save(path)
+    loaded = VoiceData(path)
+    path.write_bytes(b"new content")
+    assert loaded == source
+    with pytest.raises(CompatibilityError):
+        VoiceData(path)
+    assert path.read_bytes() == b"new content"
+    for invalid in (b"", b"x" * (2**20 + 1), tmp_path):
+        with pytest.raises(InputError):
+            VoiceData(invalid)
+
+
+def test_reference_static_rejections_and_missing_dependency(
+    tmp_path: Path, speaker, recording: Audio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        for text in ["a<|", "bad\ud800", "b" * 8193]:
+            with pytest.raises(InputError):
+                create_voice(VoiceClone(recording, text), model=instance)
+            assert instance.state is State.IDLE
+        monkeypatch.setitem(sys.modules, "soxr", None)
+        with pytest.raises(DependencyError, match=r"VoxCPM2.*local.*soxr"):
+            synthesize("new", model=instance, voice=VoiceClone(recording))
+        assert instance.state is State.IDLE and not speaker.extractions
+
+
+@pytest.mark.parametrize("description", [VoiceDesign("warm")])
+def test_design_selected_for_cloning_and_retry(tmp_path: Path, speaker, description) -> None:
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        with pytest.raises(UnsupportedError):
+            create_voice(description, model=instance)
+        assert instance.state is State.IDLE
+        first = synthesize("first", model=instance, voice=description)
+        speaker.samples.fill(0.25)
+        second = synthesize("second", model=instance, voice=description)
+        data = create_voice(VoiceClone(first), model=instance)
+        assert first.data != second.data
+        np.testing.assert_allclose(speaker.references[0].samples()[100:-100], 1.0, atol=1e-5)
+        speaker.samples.fill(0)
+        with pytest.raises(ResultError):
+            synthesize("new", model=instance, voice=data)
+        speaker.samples.fill(0.5)
+        synthesize("new", model=instance, voice=data)
+        assert speaker.extractions == 1 and len(speaker.requests) == 4
+        assert speaker.requests[-1]["prompt_cache"]["mode"] == "reference"
+
+
+def test_extraction_and_release_failure_preserve_primary_error(
+    tmp_path: Path, speaker, recording: Audio, monkeypatch: pytest.MonkeyPatch, caplog, capsys
+) -> None:
+    from speechio._adapters.voxcpm import VoxCPM
+
+    model = LocalModel(MODEL, tmp_path)
+    saved = create_voice(VoiceClone(recording), model=model)
+    snapshot = saved.data
+    attempts = []
+
+    def fail(**kwargs):
+        attempts.append("extract")
+        raise RuntimeError(kwargs["prompt_text"])
+
+    def fail_release(self):
+        attempts.append("release")
+        raise OSError("private resource")
+
+    speaker.build_prompt_cache = fail
+    clone = VoiceClone(recording, "private caption")
+    script = "private script"
+    instance = model.open()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(VoxCPM, "close", fail_release)
+            with pytest.raises(ExecutionError) as caught, instance:
+                synthesize(script, model=instance, voice=clone)
+        assert type(caught.value) is ExecutionError and instance.state == State.FAILED
+        assert "RuntimeError" in str(caught.value)
+        assert any("release" in note and "OSError" in note for note in caught.value.__notes__)
+        with pytest.raises(ClosedError):
+            synthesize("retry", model=instance)
+    finally:
+        instance.close()
+    captured = capsys.readouterr()
+    diagnostics = "".join(traceback.format_exception(caught.value)) + caplog.text
+    assert "private" not in diagnostics + captured.out + captured.err + repr(clone)
+    assert not speaker.requests and attempts == ["extract", "release"]
+    assert saved.data == snapshot and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("creating", [False, True])
+def test_busy_and_closing_rejected_before_reading_reference(
+    tmp_path: Path, speaker, recording: Audio, creating: bool
+) -> None:
+    started, finish = Event(), Event()
+    original = speaker.build_prompt_cache
+
+    def hold(**kwargs):
+        started.set()
+        assert finish.wait(timeout=5)
+        return original(**kwargs)
+
+    speaker.build_prompt_cache = hold
+    with LocalModel(MODEL, tmp_path).open() as instance, ThreadPoolExecutor() as pool:
+
+        def submit(create: bool, voice: VoiceClone):
+            if create:
+                return create_voice(voice, model=instance)
+            return synthesize("test", model=instance, voice=voice)
+
+        pending = pool.submit(submit, creating, VoiceClone(recording))
+        missing = VoiceClone(tmp_path / "must-not-open.wav")
+        try:
+            assert started.wait(timeout=5)
+            with pytest.raises(BusyError):
+                submit(not creating, missing)
+            instance.close()
+            assert instance.state is State.CLOSING
+            with pytest.raises(ClosedError):
+                submit(not creating, missing)
+        finally:
+            finish.set()
+        result = pending.result(timeout=5)
+        assert result.data and instance.state is State.CLOSED
+        assert speaker.extractions == 1
+
+
+@pytest.mark.parametrize("close", [False, True])
+def test_recheck_state_after_preparing_audio(
+    tmp_path: Path, speaker, recording: Audio, monkeypatch: pytest.MonkeyPatch, close: bool
+) -> None:
+    started, resume = Event(), Event()
+    original = Audio.samples
+
+    def hold(audio):
+        started.set()
+        assert resume.wait(timeout=5)
+        return original(audio)
+
+    monkeypatch.setattr(Audio, "samples", hold)
+    with LocalModel(MODEL, tmp_path).open() as instance, ThreadPoolExecutor() as pool:
+        pending = pool.submit(create_voice, VoiceClone(recording), model=instance)
+        try:
+            assert started.wait(timeout=5)
+            if close:
+                instance.close()
+                resume.set()
+                with pytest.raises(ClosedError):
+                    pending.result(timeout=5)
+            else:
+                with instance.acquire(), pytest.raises(BusyError):
+                    resume.set()
+                    pending.result(timeout=5)
+        finally:
+            resume.set()
+        assert not speaker.extractions
+
+
 def test_unknown_format_damage_and_model_mismatch(
     tmp_path: Path, speaker, recording: Audio
 ) -> None:
     model = LocalModel(MODEL, tmp_path)
     good = create_voice(VoiceClone(recording), model=model)
+    unknown = b"SIOV\x02" + good.data[5:-4]
     for bad in [
         recording.data,
-        b"SIOV\x02" + good.data[5:],
+        unknown + crc32(unknown).to_bytes(4, "little"),
         good.data[:-1],
         good.data[:60] + bytes([good.data[60] ^ 1]) + good.data[61:],
     ]:

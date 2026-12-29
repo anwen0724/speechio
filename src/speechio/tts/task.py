@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .._runtime.lifecycle import Instance
+from .._runtime.lifecycle import Instance, check_available
 from ..audio import Audio
 from ..errors import InputError, ResultError, UnsupportedError
 from ..voice import VoiceClone, VoiceData, VoiceDesign
@@ -23,6 +23,7 @@ def run(
     instruction: str | None,
     options: VoxCPMOptions | None,
 ) -> Audio:
+    check_available(instance.state, instance.capabilities.model_id)
     spec = instance.capabilities.synthesis
     if spec is None:
         raise UnsupportedError("The selected model does not support synthesis")
@@ -37,11 +38,13 @@ def run(
         low, high = spec.steps
         if type(options.steps) is not int or not low <= options.steps <= high:
             raise InputError(f"Expected {low}-{high} synthesis steps")
+    description = _text(voice.description) if isinstance(voice, VoiceDesign) else None
+    target = spec.prepare_target(text, description, instruction)
     selected = voices.prepare(instance, voice, instruction=instruction is not None)
     with instance.acquire() as engine:
         if not isinstance(engine, Synthesizer):
             raise ResultError("Inconsistent synthesis support declaration")
-        samples = engine.synthesize(text, selected, instruction, options)
+        samples = engine.synthesize(target, selected, options)
         if samples.ndim != 1 or not samples.any() or not np.isfinite(samples).all():
             raise ResultError("Invalid or silent synthesis result")
         try:

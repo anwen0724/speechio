@@ -1,5 +1,6 @@
 """Text-to-speech options, declared support and synthesis contract."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -17,20 +18,23 @@ class VoxCPMOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class SynthesisSupport:
+class SynthesisSupport(ABC):
     sample_rate: int
     instruction: bool
     max_tokens: int
     steps: tuple[int, int]
     default_steps: int
 
+    @staticmethod
+    @abstractmethod
+    def prepare_target(text: str, description: str | None, instruction: str | None) -> str: ...
+
 
 @runtime_checkable
 class Synthesizer(Protocol):
     def synthesize(
         self,
-        text: str,
+        target: str,
         voice: PreparedVoice,
-        instruction: str | None,
         options: VoxCPMOptions | None,
     ) -> NDArray[np.float32]: ...

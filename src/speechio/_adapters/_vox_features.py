@@ -2,7 +2,7 @@
 
 import io
 from importlib import import_module
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,9 +11,11 @@ from ..errors import CompatibilityError, InputError, ResultError
 from ..voice import data
 from ..voice.contracts import Reference, VoiceData, VoiceSupport
 
-VOICE = VoiceSupport(True, 16000, 0.16, 30, "vox2-ref-1", "vox2-ref-text-1", False)
 type Cache = dict[str, Any]
 type Arrays = dict[str, NDArray[Any]]
+MAX_TEXT_TOKENS = 2000
+_REFERENCE = {"ref_audio_feat"}
+_WITH_TEXT = _REFERENCE | {"audio_feat", "prompt_text"}
 
 
 def check_text(text: str) -> None:
@@ -25,42 +27,80 @@ def check_text(text: str) -> None:
         raise InputError("VoxCPM2: invalid Unicode text") from None
 
 
-def extract(model: Any, reference: Reference) -> Cache:
+class _VoxVoice(VoiceSupport):
+    __slots__ = ()
+    check_reference = staticmethod(check_text)
+
+
+VOICE = _VoxVoice(
+    direct=("unspecified", "design", "reference", "with_text"),
+    creation=("reference", "with_text"),
+    presets=(),
+    sample_rate=16000,
+    min_seconds=0.16,
+    max_seconds=30,
+    reference_codec="vox2-ref-1",
+    with_text_codec="vox2-ref-text-1",
+    instruction_with_text=False,
+)
+
+
+def _check_tokens(model: Any, text: str) -> None:
+    if len(model.text_tokenizer(text)) > MAX_TEXT_TOKENS:
+        raise InputError(f"VoxCPM2: reference text exceeds {MAX_TEXT_TOKENS} tokens")
+
+
+def _is_cache(value: object) -> TypeGuard[Cache]:
+    return isinstance(value, dict)
+
+
+def extract(model: Any, reference: Reference) -> tuple[Cache, Arrays]:
     text = reference.text
     if text is not None:
-        check_text(text)
-        if len(model.text_tokenizer(text)) > 2000:
-            raise InputError("VoxCPM2: reference text exceeds 2000 tokens")
+        _check_tokens(model, text)
     wav = reference.audio.data
-    cache: Cache = model.build_prompt_cache(
+    cache = model.build_prompt_cache(
         reference_wav_path=io.BytesIO(wav),
         prompt_text=text,
         prompt_wav_path=io.BytesIO(wav) if text is not None else None,
     )
-    if cache.get("mode") != ("ref_continuation" if text is not None else "reference"):
+    mode = "ref_continuation" if text is not None else "reference"
+    if not _is_cache(cache) or not isinstance(cache.get("mode"), str) or cache["mode"] != mode:
         raise ResultError("VoxCPM2: unexpected voice mode")
     expected = (reference.audio.frames + 2559) // 2560
-    if cache.get("prompt_text") != text or cache["ref_audio_feat"].shape[0] != expected:
-        raise ResultError("VoxCPM2: incomplete reference")
-    return cache
+    # Direct synthesis consumes the original tensors. Validate their logical
+    # values here too, before either generation or serialization can use them.
+    try:
+        keys = _WITH_TEXT if text is not None else _REFERENCE
+        if cache.keys() != keys | {"mode"}:
+            raise ValueError
+        if text is not None and (
+            not isinstance(cache["prompt_text"], str) or cache["prompt_text"] != text
+        ):
+            raise ValueError
+        arrays: Arrays = {"ref_audio_feat": cache["ref_audio_feat"].cpu().numpy()}
+        if text is not None:
+            arrays["audio_feat"] = cache["audio_feat"].cpu().numpy()
+            arrays["prompt_text"] = np.frombuffer(text.encode("utf-8"), dtype=np.uint8)
+        _validate_features(arrays)
+        if len(arrays["ref_audio_feat"]) != expected:
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError, InputError):
+        raise ResultError("VoxCPM2: invalid extracted features") from None
+    return cache, arrays
 
 
-def _validate(arrays: Arrays, with_text: bool) -> str | None:
-    keys = {"ref_audio_feat"}
-    if with_text:
-        keys.update(("audio_feat", "prompt_text"))
-    if set(arrays) != keys:
-        raise ValueError
+def _validate_features(arrays: Arrays) -> None:
     ref = arrays["ref_audio_feat"]
     if ref.ndim != 3 or not 1 <= len(ref) <= 188 or ref.shape[1:] != (4, 64):
         raise ValueError
-    for key in keys - {"prompt_text"}:
+    for key in arrays.keys() - {"prompt_text"}:
         value = arrays[key]
         if value.shape != ref.shape or value.dtype != np.float32 or not np.isfinite(value).all():
             raise ValueError
-    if not with_text:
-        return None
-    encoded = arrays["prompt_text"]
+
+
+def _decode_text(encoded: NDArray[Any]) -> str:
     if encoded.ndim != 1 or encoded.dtype != np.uint8 or len(encoded) > 32768:
         raise ValueError
     text = encoded.tobytes().decode("utf-8")
@@ -68,31 +108,30 @@ def _validate(arrays: Arrays, with_text: bool) -> str | None:
     return text
 
 
-def pack(model_id: str, cache: Cache) -> VoiceData:
-    with_text = cache["mode"] == "ref_continuation"
-    arrays: Arrays = {"ref_audio_feat": cache["ref_audio_feat"].cpu().numpy()}
-    if with_text:
-        arrays["audio_feat"] = cache["audio_feat"].cpu().numpy()
-        arrays["prompt_text"] = np.frombuffer(cache["prompt_text"].encode("utf-8"), dtype=np.uint8)
-    try:
-        _validate(arrays, with_text)
-    except (ValueError, InputError):
-        raise ResultError("VoxCPM2: invalid extracted features") from None
+def pack(model_id: str, arrays: Arrays) -> VoiceData:
     # The encoder permutes its axes. The serializer consumes dense C-order
     # memory, not the logical axis order of a strided NumPy view.
     dense = {key: np.ascontiguousarray(value) for key, value in arrays.items()}
     payload = import_module("safetensors.numpy").save(dense)
-    codec = VOICE.with_text_codec if with_text else VOICE.reference_codec
+    codec = VOICE.with_text_codec if "prompt_text" in arrays else VOICE.reference_codec
     return data.pack(model_id, codec, payload)
 
 
-def unpack(voice: VoiceData) -> Cache:
+def unpack(model: Any, voice: VoiceData) -> Cache:
     with_text = voice.codec == VOICE.with_text_codec
     try:
         arrays: Arrays = import_module("safetensors.numpy").load(data.payload(voice))
-        text = _validate(arrays, with_text)
+        if arrays.keys() != (_WITH_TEXT if with_text else _REFERENCE):
+            raise ValueError
+        _validate_features(arrays)
+        text = _decode_text(arrays["prompt_text"]) if with_text else None
     except Exception:
         raise CompatibilityError("VoxCPM2: invalid or incompatible voice features") from None
+    if text is not None:
+        try:
+            _check_tokens(model, text)
+        except InputError:
+            raise CompatibilityError("VoxCPM2: incompatible reference text length") from None
     torch = import_module("torch")
     cache: Cache = {
         "mode": "reference",

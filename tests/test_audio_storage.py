@@ -1,4 +1,4 @@
-"""A04: exercise the real directory and observe the last successful replacement."""
+"""Audio A04 and TTS A06: check both public writers against actual directory contents."""
 
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -8,17 +8,28 @@ from threading import Event
 import numpy as np
 import pytest
 
-from speechio import Audio
+from speechio import Audio, LocalModel, VoiceClone, create_voice
 from speechio.errors import StorageError
+
+
+@pytest.fixture(params=["audio", "voice"])
+def outputs(request, tmp_path: Path, speaker):
+    if request.param == "audio":
+        return Audio.from_samples(np.ones(8), 8000), Audio.from_samples(np.zeros(8), 16000)
+    first = Audio.from_samples(np.ones(2560), 16000)
+    model = LocalModel("OpenBMB/VoxCPM2", tmp_path)
+    return create_voice(VoiceClone(first), model=model), create_voice(
+        VoiceClone(first, "test"), model=model
+    )
 
 
 @pytest.mark.parametrize("existing", [True, False])
 @pytest.mark.parametrize("failure", ["wrap", "short", "write", "flush", "close", "replace"])
 def test_failed_save_is_not_visible(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool, failure: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool, failure: str, outputs
 ) -> None:
-    audio = Audio.from_samples(np.ones(8), 8000)
-    target = tmp_path / "output.wav"
+    output, _ = outputs
+    target = tmp_path / "output.bin"
     if existing:
         target.write_bytes(b"old")
     fdopen = os.fdopen
@@ -57,7 +68,7 @@ def test_failed_save_is_not_visible(
         else:
             patch.setattr(os, "fdopen", FaultyWriter)
         with pytest.raises(StorageError) as error:
-            audio.save(target)
+            output.save(target)
     assert "private content" not in str(error.value)
     if failure != "replace":
         [fd] = descriptors
@@ -66,18 +77,19 @@ def test_failed_save_is_not_visible(
     assert list(tmp_path.iterdir()) == ([target] if existing else [])
     if existing:
         assert target.read_bytes() == b"old"
-    audio.save(target)
-    assert target.read_bytes() == audio.data
+    output.save(target)
+    assert target.read_bytes() == output.data
+    assert type(output)(target).data == output.data
 
 
 def test_cleanup_failure_reports_both_outcomes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outputs
 ) -> None:
-    target = tmp_path / "output.wav"
+    target = tmp_path / "output.bin"
     target.write_bytes(b"old")
     other = tmp_path / ".speechio-other.tmp"
     other.write_bytes(b"other")
-    audio = Audio.from_samples(np.ones(8), 8000)
+    output, _ = outputs
 
     def refuse_replace(src: Path, dst: Path) -> None:
         raise PermissionError("private reason")
@@ -90,23 +102,22 @@ def test_cleanup_failure_reports_both_outcomes(
         patch.setattr(os, "replace", refuse_replace)
         patch.setattr(Path, "unlink", refuse_unlink)
         with pytest.raises(StorageError, match="PermissionError") as caught:
-            audio.save(target)
+            output.save(target)
     message = str(caught.value)
     assert "temporary file may remain" in message and "private" not in message
     assert target.read_bytes() == b"old" and other.read_bytes() == b"other"
     [leftover] = set(tmp_path.iterdir()) - {target, other}
-    assert leftover.read_bytes() == audio.data
-    audio.save(target)
-    assert target.read_bytes() == audio.data and leftover.exists()
+    assert leftover.read_bytes() == output.data
+    output.save(target)
+    assert target.read_bytes() == output.data and leftover.exists()
 
 
 @pytest.mark.parametrize("reject_last", [False, True])
 def test_last_successful_replace_wins(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reject_last: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reject_last: bool, outputs
 ) -> None:
-    target = tmp_path / "shared.wav"
-    slow = Audio.from_samples(np.ones(4), 16000)
-    fast = Audio.from_samples(np.zeros(8), 16000)
+    target = tmp_path / "shared.bin"
+    slow, fast = outputs
     ready = Event()
     resume = Event()
     replace = os.replace

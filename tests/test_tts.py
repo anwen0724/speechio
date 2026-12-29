@@ -1,5 +1,7 @@
 """Single-utterance synthesis, per-call options and SDK failure semantics."""
 
+import json
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +17,10 @@ def test_model_declaration_and_task_boundary(tmp_path: Path) -> None:
     spec = support(MODEL)
     assert not spec.recognition and spec.synthesis and spec.voice
     assert spec.synthesis.sample_rate == 48000 and spec.voice.design
+    assert spec.voice.direct == ("unspecified", "design", "reference", "with_text")
+    assert spec.voice.creation == ("reference", "with_text")
+    assert not spec.voice.presets and not spec.voice.instruction_with_text
+    assert json.loads(json.dumps(asdict(spec)))["voice"]["design"] is True
     assert spec.synthesis.steps == (4, 20) and spec.synthesis.default_steps == 10
     with pytest.raises(UnsupportedError):
         synthesize("test", model=LocalModel("iic/SenseVoiceSmall", tmp_path))
@@ -50,6 +56,51 @@ def test_invalid_text_never_generates(tmp_path: Path, speaker, bad: str) -> None
         assert not speaker.requests
         synthesize("ok", model=instance, instruction="calm")
         assert speaker.requests[0]["target_text"] == "(calm)ok"
+
+
+def test_static_limits_precede_loading(tmp_path: Path, speaker) -> None:
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        for text, description in [
+            ("ok", "(private)"),
+            ("ok", "bad<|"),
+            ("ok", "\ud800"),
+            ("x" * 8190, "x"),
+            ("<|", "ok"),
+        ]:
+            with pytest.raises(InputError):
+                synthesize(text, voice=VoiceDesign(description), model=instance)
+            assert instance.state is State.IDLE
+    assert not speaker.requests
+
+
+def test_count_tokens_after_composing_controls(tmp_path: Path, speaker) -> None:
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        synthesize("a" * 1997, voice=VoiceDesign("b"), model=instance)
+        with pytest.raises(InputError):
+            synthesize("a" * 1998, voice=VoiceDesign("b"), model=instance)
+        # Real token counts need not equal character counts.
+        speaker.text_tokenizer = lambda value: ["word"]
+        synthesize("a" * 8189, voice=VoiceDesign("b"), model=instance)
+        assert len(speaker.requests[-1]["target_text"]) == 8192
+        assert len(speaker.requests) == 2
+
+
+def test_malformed_response_is_not_an_execution_failure(tmp_path: Path, speaker) -> None:
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        original = speaker.generate_with_prompt_cache
+        for response in [
+            None,
+            (),
+            (None, None, np.empty(1)),
+            (None, None, None),
+            (None, None, np.array(1)),
+        ]:
+            speaker.generate_with_prompt_cache = lambda value=response, **kwargs: value
+            with pytest.raises(ResultError):
+                synthesize("ok", model=instance)
+            assert instance.state is State.READY
+        speaker.generate_with_prompt_cache = original
+        assert synthesize("ok", model=instance).frames == 7680
 
 
 def test_invalid_controls(tmp_path: Path, speaker) -> None:

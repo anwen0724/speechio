@@ -36,7 +36,11 @@ if info.recognition and "token" in info.recognition.time_units:
 `support(model_id) -> ModelSupport` 不加载可选库，不探测设备。由模型标识查支持声明，不从文件夹名猜测。模型标识区分大小写。0.5.0 只有以下两种本地接入：
 
 - `iic/SenseVoiceSmall`：`recognition` 提供 `languages`、`time_units`、`sample_rate`、`min_seconds`、`max_seconds`。
-- `OpenBMB/VoxCPM2`：`synthesis` 提供 `sample_rate`、`instruction`、`max_tokens`、`steps`（最少、最多）和 `default_steps`；`voice` 提供 `design`、参考音频的 `sample_rate`、`min_seconds`、`max_seconds`、两种克隆的 `reference_codec`、`with_text_codec` 及 `instruction_with_text`。
+- `OpenBMB/VoxCPM2`：`synthesis` 提供 `sample_rate`、`instruction`、`max_tokens`、`steps`（最少、最多）和 `default_steps`。其 `voice` 按用途列出声音条件：
+
+  - `direct`：可直接合成。包括 `unspecified`（不指定音色）、`design`（声音描述）、`reference`（仅参考音频）和 `with_text`（参考音频及参考文本）。`voice.design` 等同于 `"design" in voice.direct`。
+  - `creation`：可单独[创建音色数据](synthesis.md#创建音色数据)。当前只有 `reference` 和 `with_text`。可用录音的条件见 `sample_rate`、`min_seconds`、`max_seconds`。`presets` 为空元组，表示无预设音色。
+  - 复用已有数据时，核对模型标识和特征格式 `reference_codec` 或 `with_text_codec`。带参考文本的克隆及其复用均受 `instruction_with_text` 限制，当前不能与表达指令同时使用。
 
 不具备的任务对应字段为 `None`。向任务明确传入语言、时间粒度、声音或控制组合，就是要求满足这些条件，不会自动换用其他条件。加载前不能仅靠支持声明判断驱动、内存、权重和分词结果是否符合要求。
 
