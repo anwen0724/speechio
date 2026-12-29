@@ -7,8 +7,28 @@ from pathlib import Path
 
 import numpy as np
 
-from speechio import Audio, LocalModel, State, recognize
+from speechio import Audio, LocalModel, Recognition, State, recognize
 from speechio.errors import UnsupportedError
+
+
+def verify_alignment(result: Recognition, audio: Audio) -> None:
+    if (
+        not result.timestamps
+        or result.time_unit != "token"
+        or result.time_source != "SenseVoiceSmall CTC"
+    ):
+        raise RuntimeError("Missing model alignment or incorrect provenance")
+    end = 0
+    units = []
+    for span in result.timestamps:
+        if not span.text.strip() or not end <= span.start_ms < span.end_ms:
+            raise RuntimeError("Empty unit, invalid order or duration")
+        units.extend(span.text.split())
+        end = span.end_ms
+    if end * audio.sample_rate > audio.frames * 1000:
+        raise RuntimeError("Alignment extends beyond the original recording")
+    if "".join(units) != "".join(result.text.split()):
+        raise RuntimeError("Alignment does not cover the transcript")
 
 
 def main() -> None:
@@ -17,6 +37,7 @@ def main() -> None:
     parser.add_argument("recording", type=Path)
     parser.add_argument("expected", help="Expected phrase within the reference recording")
     parser.add_argument("--language", default="zh")
+    parser.add_argument("--expected-language", help="Expected detected language in auto mode")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
     events: list[str] = []
@@ -42,6 +63,9 @@ def main() -> None:
         result = recognize(args.recording, model=instance, timestamps="token")
         if not result.timestamps or args.expected not in result.text:
             raise RuntimeError("Missing timestamps or expected phrase")
+        if args.expected_language is not None and result.language != args.expected_language:
+            raise RuntimeError("Unexpected detected language")
+        verify_alignment(result, audio)
         print(
             result.language,
             len(result.timestamps),
@@ -51,10 +75,20 @@ def main() -> None:
             "ms",
         )
         silence = Audio.from_samples(np.zeros(16000), 16000)
-        if recognize(silence, model=instance).has_speech:
-            raise RuntimeError("Silence produced text")
+        for timing in (None, "token"):
+            quiet = recognize(silence, model=instance, timestamps=timing)
+            expected = (
+                Recognition("", None, None, None, None)
+                if timing is None
+                else Recognition("", None, (), "token", "digital silence")
+            )
+            if quiet != expected or quiet.has_speech:
+                raise RuntimeError("Unexpected silence result")
         again = recognize(audio.data, model=instance, language=args.language)
-        if again.timestamps is not None or args.expected not in again.text:
+        if (
+            not (again.timestamps is again.time_source is again.time_unit is None)
+            or args.expected not in again.text
+        ):
             raise RuntimeError("Unexpected result on instance reuse")
     if instance.state != State.CLOSED or events or before != logging.root.handlers:
         raise RuntimeError("Unexpected lifecycle, network or root logging effect")

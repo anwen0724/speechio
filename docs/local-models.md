@@ -48,5 +48,5 @@ python tools/verify_sensevoice.py .runtime/models/SenseVoiceSmall speech.wav "�
 python tools/verify_voxcpm.py .runtime/models/VoxCPM2 artifacts/listen --device cuda
 ```
 
-- 识别：脚本检查短语、对齐、数字静音、输入拒绝、重复使用和关闭。再用 `examples/recognize.py` 对照原文检查时间范围、错字和标点，不把提示语言视为准确率证明。
-- 合成：对照脚本中的文稿试听 `plain` 与 `slow`；以 `design` 的合成声音为参考，分别听 `ref`、`both` 和两个 `-reuse` 的正文、发音及声音相似性。只有拿到文件并不能说明克隆正确。随机生成存在差异，表达引导不保证精确速度、音色或相同波形。
+- 识别：分别用普通话和混读样本运行脚本，核对短语、识别单元与正文、各时间区间、粒度、来源、全零输入、选项拒绝、实例复用和关闭。已知自动识别应返回普通话时加 `--expected-language zh`；`--language` 只设置第二次转写的语言提示。另用 `examples/recognize.py` 加 `--timestamps` 对照原录音核查文字、标点与回听位置。
+- 合成：对照文稿试听一次性调用 `plain`、带指令的 `slow` 和同一实例在设计后不指定声音或选项的 `default-after-design`；以 `design` 的合成声音为参考，分别听 `ref`、`both` 和两个 `-reuse` 的正文、发音及声音相似性。只有拿到文件并不能说明克隆正确。随机生成存在差异，表达引导不保证精确速度、音色或相同波形。

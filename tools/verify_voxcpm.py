@@ -56,9 +56,9 @@ def main() -> None:
     model = LocalModel("OpenBMB/VoxCPM2", args.model_dir, args.device)
     line = "明天早上, 我们一起去看海。"
     script = "傍晚的海面十分平静。远处, 一艘白色的帆船正慢慢靠近码头。"
+    original = synthesize(line, model=model)
+    check(original, output, "plain")
     with model.open() as speaker:
-        original = synthesize(line, model=speaker)
-        check(original, output, "plain")
         check(
             synthesize(
                 line,
@@ -70,9 +70,14 @@ def main() -> None:
             "slow",
         )
         reference = synthesize(
-            script, model=speaker, voice=VoiceDesign("低沉浑厚的男中音"), instruction="沉稳地讲故事"
+            script,
+            model=speaker,
+            voice=VoiceDesign("低沉浑厚的男中音"),
+            instruction="沉稳地讲故事",
+            options=VoxCPMOptions(steps=8),
         )
         check(reference, output, "design")
+        check(synthesize(line, model=speaker), output, "default-after-design")
         for name, caption in (("ref", None), ("both", script)):
             clone = VoiceClone(reference, caption)
             result = synthesize(

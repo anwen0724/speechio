@@ -6,6 +6,8 @@ import wave
 from importlib.metadata import distribution
 from pathlib import Path
 
+import numpy as np
+
 import speechio
 from speechio.errors import DependencyError
 
@@ -31,6 +33,14 @@ assert not {"torch", "funasr", "voxcpm", "soxr"}.intersection(sys.modules)
 model = speechio.LocalModel("iic/SenseVoiceSmall", Path.cwd())
 assert speechio.support(model.model_id).recognition is not None
 with model.open() as instance:
+    recording_48k = speechio.Audio.from_samples(np.ones(4800), 48000)
+    try:
+        speechio.recognize(recording_48k, model=instance)
+    except DependencyError as error:
+        assert model.model_id in str(error) and "local" in str(error) and "soxr" in str(error)
+        assert instance.state == speechio.State.IDLE
+    else:
+        raise AssertionError("Base install unexpectedly resampled audio")
     try:
         instance.prepare()
     except DependencyError as error:
@@ -39,7 +49,15 @@ with model.open() as instance:
         raise AssertionError("Base install unexpectedly loaded a real model")
 tts = speechio.LocalModel("OpenBMB/VoxCPM2", Path.cwd())
 assert speechio.support(tts.model_id).synthesis is not None
-assert speechio.support(tts.model_id).voice is not None
+voice = speechio.support(tts.model_id).voice
+assert voice is not None and voice.design and "design" not in voice.creation
+reference = speechio.Audio.from_samples(np.full(48000, 0.1), 48000)
+try:
+    speechio.create_voice(speechio.VoiceClone(reference), model=tts)
+except DependencyError as error:
+    assert tts.model_id in str(error) and "local" in str(error) and "soxr" in str(error)
+else:
+    raise AssertionError("Base install unexpectedly resampled a clone")
 assert not {"torch", "funasr", "voxcpm", "safetensors", "soxr"}.intersection(sys.modules)
 try:
     speechio.synthesize("Hello", model=tts)
