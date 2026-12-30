@@ -1,12 +1,25 @@
 [project]
 name = "speechio"
 version = "0.5.0"
-description = "Speech processing SDK for Python applications"
+description = "Python SDK for audio processing, local speech recognition, synthesis and voice cloning"
+authors = [{ name = "anwen" }]
+keywords = ["audio", "speech-recognition", "text-to-speech", "voice-cloning"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Typing :: Typed",
+]
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["numpy>=1.26", "av>=19.0.2,<20"]
+
+[project.urls]
+Homepage = "https://github.com/anwen0724/speechio"
+Repository = "https://github.com/anwen0724/speechio.git"
+Documentation = "https://github.com/anwen0724/speechio/blob/v0.5.0/README.md"
+Changelog = "https://github.com/anwen0724/speechio/blob/v0.5.0/CHANGELOG.md"
 
 [project.optional-dependencies]
 sensevoice = [

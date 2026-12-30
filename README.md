@@ -1,80 +1,85 @@
 # SpeechIO
 
-SpeechIO 是面向 Python 应用的语音处理 SDK，提供音频读写、语音识别、语音合成和音色创建。可以直接在应用进程中调用，无需启动界面或部署服务。
+SpeechIO 是一款 Python 语音处理 SDK。通过同一套公共接口，你可以读取音频、把录音转成带时间的文字、为文稿配音，也可以从参考录音创建音色并在其他项目里复用。所有任务都可以在 Python 进程内完成。
 
-**版本提示：** [PyPI 已发布版为 0.4.0](https://pypi.org/project/speechio/0.4.0/)。本仓库正在开发 **0.5.0**，尚未发布。两个版本的接口不同，本文的 Python 示例、模型可选项和 Playground 均对应 0.5.0。
+**本文适用于 0.5.0**，与 0.4.0 的接口不兼容。已有项目请先看[版本变更与迁移](https://github.com/anwen0724/speechio/blob/v0.5.0/CHANGELOG.md)。可安装的版本以 [PyPI 发行历史](https://pypi.org/project/speechio/#history)为准。
 
-[从 PyPI 安装](#从-pypi-安装) · [使用开发版](#使用开发版) · [Python 示例](#运行示例) · [运行 Playground](#运行-playground) · [开发与检查](#本地开发) · [专项验证](#专项验证) · [构建发行](#构建与发行验证)
+[安装](#从-pypi-安装) · [快速开始](#第一次转写和配音) · [音频读写](#读取和保存音频) · [Python 示例](#运行示例) · [Playground](#运行-playground) · [本地开发](#本地开发) · [专项验证](#专项验证) · [构建发行](#构建与发行验证)
 
 ## 从 PyPI 安装
 
-[PyPI](https://pypi.org/project/speechio/) 是 SpeechIO 的正式发布渠道。在你的 Python 项目环境中安装已发布版：
+基础包要求 Python 3.12 或更高版本。使用本地模型推荐 Python 3.12，模型依赖还需匹配系统和设备。按任务选择**一条**命令：
 
 ```sh
-python -m pip install speechio
-python -m pip show speechio
+python -m pip install "speechio==0.5.0"                       # 基础音频处理、模型查询、音色文件读写
+python -m pip install "speechio[sensevoice]==0.5.0"           # 另加语音识别
+python -m pip install "speechio[voxcpm]==0.5.0"              # 另加语音合成与音色创建
+python -m pip install "speechio[sensevoice,voxcpm]==0.5.0"   # 以上全部
 ```
 
-如果显示 `Version: 0.4.0`，请按 [0.4.0 使用说明](https://pypi.org/project/speechio/0.4.0/#description) 调用。现在要运行下面的示例，请直接[使用开发版](#使用开发版)。
+用 `python -m pip show speechio` 核对安装版本。如果 PyPI 尚未列出 0.5.0，可[从源码运行](#使用开发版)或[安装本地 Wheel](#本地-wheel-安装)。使用 0.4.0 请查阅[对应的使用说明](https://pypi.org/project/speechio/0.4.0/)。
 
-**0.5.0 发布后**，可按需选择以下一条命令。这里指定版本号，避免误装旧版。
+安装命令只安装 SDK 和所选依赖，**模型文件需另行下载**。只准备所需的模型，使用可信来源的权重和配置，并遵守各模型的许可条款。
 
-```sh
-python -m pip install "speechio==0.5.0"                       # 基础音频处理
-python -m pip install "speechio[sensevoice]==0.5.0"           # 语音识别
-python -m pip install "speechio[voxcpm]==0.5.0"              # 语音合成与音色创建
-python -m pip install "speechio[sensevoice,voxcpm]==0.5.0"   # 两项模型能力
-```
-
-## 使用开发版
-
-使用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在本仓库根目录执行 `uv sync --locked`，即可使用当前源码。开发版通过 SenseVoiceSmall 转写录音，通过 VoxCPM2 朗读、设计声音或根据参考录音配音。请另行准备[本地模型](docs/local-models.md)，SDK 不下载权重。 下文的仓库命令使用 PowerShell，从仓库根目录执行。已验证 Python 3.12.14 和 uv 0.12.15。
-
-如果要在另一个本地 uv 项目中联调，在**那个项目**的根目录执行以下命令，把路径换成 SpeechIO 仓库的实际位置：
-
-```powershell
-uv add --editable "../speechio[sensevoice,voxcpm]"
-```
-
-只使用一个模型时保留对应的可选项。VoxCPM 上游依赖 FunASR、Gradio 等库，但合成不需要识别模型或界面。需要离线安装或验收构建产物时，见[本地 Wheel 安装](#本地-wheel-安装)。
+| 任务 | 模型标识 | 权重来源与使用说明 |
+| --- | --- | --- |
+| 录音转写、识别单元时间定位 | `iic/SenseVoiceSmall` | [ModelScope](https://modelscope.cn/models/iic/SenseVoiceSmall) · [识别指南](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/recognition.md) |
+| 朗读、表达控制、音色设计与克隆 | `OpenBMB/VoxCPM2` | [Hugging Face](https://huggingface.co/openbmb/VoxCPM2) · [合成指南](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/synthesis.md) |
 
 ## 第一次转写和配音
 
-用 `list_models()` 列出当前 SDK 支持的模型。选中模型后，将它的 `model_id` 作为 `LocalModel` 的第一个参数。只安装基础包就能查询，无需先下载模型。
+只安装基础包即可查询支持的模型。查询返回的是当前 SDK 支持的能力，不会扫描本地文件或加载模型。
 
 ```python
 from speechio import list_models
 
 for info in list_models():
-    print(info.model_id)
+    print(info.model_id, info.devices)
 ```
 
-要按任务筛选或查看某个模型的设备、语言和音色能力，见[模型支持查询](docs/runtime.md#查询支持的模型)。
+把选定的 `model_id` 和模型文件目录传给 `LocalModel`。下面的两个例子可以分别运行，路径相对于运行目录。
 
-先按[识别模型清单](docs/recognition.md)和[合成模型清单](docs/synthesis.md)准备要用的模型。以下路径相对于运行目录，项目内的权重放在 `.runtime/models/`，不进入 Git。可改用自己项目中的绝对路径。只需一个任务时，用对应可选依赖并运行对应部分。
+**转写录音**：准备一段不超过 30 秒的单声道录音 `speech.wav`。
 
 ```python
-from speechio import LocalModel, recognize, synthesize
+from speechio import LocalModel, recognize
 
 listener = LocalModel("iic/SenseVoiceSmall", ".runtime/models/SenseVoiceSmall")
-result = recognize("speech.wav", model=listener)
+result = recognize("speech.wav", model=listener, timestamps="token")
 print(result.text if result.has_speech else "未识别到语音")
+for unit in result.timestamps or ():
+    print(unit.start_ms, unit.end_ms, unit.text)
+```
+
+**生成配音**：指定文稿和表达指令，保存为 WAV。保存成功会替换已有目标文件。
+
+```python
+from speechio import LocalModel, synthesize
 
 speaker = LocalModel("OpenBMB/VoxCPM2", ".runtime/models/VoxCPM2")
 audio = synthesize("你好，欢迎收听。", model=speaker, instruction="轻快自然")
 audio.save("welcome.wav")
 ```
 
-默认在 CPU 上运行。模型和依赖准备好后可离线调用。首版仅支持同步短段；不自动切分、拼接、重试或切换模型。输入录音建议选 30 秒以内的单声道语音。保存会替换目标文件，请选用新的输出名。
+**用同一音色连续朗读**：沿用上面的 `speaker`，准备一段已获授权的单人录音 `ref.wav`。在同一实例中提取一次声音特征，供后续各段使用。
 
-- [运行条件与模型专项验证](docs/local-models.md)：设备、依赖、离线检查和使用限制。
-- [配置与公共接口](docs/runtime.md)：能力查询、实例复用、忙碌、关闭与异常恢复。
-- [识别](docs/recognition.md)：语言、对齐时间与无语音结果；[工作示例](examples/recognize.py)。
-- [合成和音色](docs/synthesis.md)：用 `reference` 直接配音、用 `description` 设计声音、用 `voice` 复用音色，以及表达控制、导出和加载；[连续朗读](examples/synthesize.py)与[音色复用](examples/voice.py)。
+```python
+from speechio import VoiceReference, create_voice, synthesize
+
+with speaker.open() as instance:
+    voice = create_voice(model=instance, reference=VoiceReference("ref.wav"))
+    for i, text in enumerate(["雨刚刚停了。", "我们出去走走吧。"], start=1):
+        synthesize(text, model=instance, voice=voice).save(f"part-{i}.wav")
+voice.save("narrator.siov")
+```
+
+下次从 `speechio` 导入 `VoiceData`，用 `VoiceData("narrator.siov")` 加载，直接传给 `synthesize` 的 `voice` 参数。音色文件包含可复用的声音特征，请限制访问。
+
+默认使用 CPU。选用 CUDA 前请核对[运行条件](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/local-models.md)。0.5.0 以同步方式处理单段输入；长文稿由应用分段。更多用法见[模型查询与实例管理](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/runtime.md)、[识别与时间定位](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/recognition.md)和[合成与音色复用](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/synthesis.md)。
 
 ## 读取和保存音频
 
-基础安装可直接读取 WAV、FLAC 和 MP3，不需要模型。在源码仓库可运行[示例](examples/audio.py)：`uv run --locked python examples/audio.py input.wav copy.wav`。
+基础安装即可读取 WAV（含 WAVEX）、FLAC、MP3、M4A（AAC/ALAC）、AAC（ADTS）、WebM（Opus）和 Ogg（Opus/Vorbis）。使用 PyAV 官方二进制包时无需单独安装 FFmpeg，也不需要模型。例如，查看录音信息并保存原始文件：
 
 ```python
 from speechio import Audio
@@ -84,11 +89,23 @@ print(audio.format, audio.subtype, audio.sample_rate, audio.channels, audio.dura
 audio.save("copy.wav")  # 原样保存，成功后替换已有目标；不会按扩展名转码
 ```
 
-`audio.data` 是独立的文件字节。`audio.samples()` 返回形状为（帧数，声道数）的 float64 数组副本。`Audio.from_samples(array, sample_rate)` 将一维单声道或二维浮点采样按原 float32/64 精度封装为 WAV。时长单位为秒，采样率为 Hz。一次读取上限 64 MiB、1600 万个标量采样、8 声道、192 kHz；编码后的 WAV 也受文件大小限制。格式或采样错误见 `speechio.errors.InputError`，文件操作失败见 `StorageError`。
+`audio.data` 是独立的文件字节。`audio.samples()` 返回形状为（帧数，声道数）的 float64 数组副本。`Audio.from_samples(array, sample_rate)` 将一维单声道或二维浮点采样按原 float32/64 精度封装为 WAV（可使用 WAVEX 扩展头）。时长单位为秒，采样率为 Hz。一次读取上限 64 MiB、1600 万个标量采样、8 声道、192 kHz；编码后的 WAV 也受文件大小限制。格式或采样错误见 `speechio.errors.InputError`，文件操作失败见 `StorageError`。
+
+## 使用开发版
+
+要运行仓库中的示例、Playground 或工程命令，使用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，在仓库根目录执行 `uv sync --locked`。下文的仓库命令使用 PowerShell。已验证 Python 3.12.14 和 uv 0.12.15。模型文件按[本地运行说明](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/local-models.md)准备。
+
+如果要在另一个本地 uv 项目中联调，在**那个项目**的根目录执行以下命令，把路径换成 SpeechIO 仓库的实际位置：
+
+```powershell
+uv add --editable "../speechio[sensevoice,voxcpm]"
+```
+
+只使用一个模型时保留对应的可选项。VoxCPM 上游依赖 FunASR、Gradio 等库，但合成不需要识别模型或界面。需要离线安装或验收构建产物时，见[本地 Wheel 安装](#本地-wheel-安装)。
 
 ## 运行示例
 
-[examples/](examples/) 中的脚本展示公共接口用法，可直接修改文稿和参数。把 `input.wav` 和 `speech.wav` 换成自己的录音。输出文件可能被覆盖，请选用新路径。
+[examples/](https://github.com/anwen0724/speechio/tree/v0.5.0/examples) 中的脚本展示公共接口用法，可直接修改文稿和参数。把 `input.wav` 和 `speech.wav` 换成自己的录音。输出文件可能被覆盖，请选用新路径。
 
 ```powershell
 # 查看音频信息并原样保存
@@ -104,14 +121,14 @@ uv run --locked python examples/voice.py .runtime/models/VoxCPM2 artifacts/narra
 
 ## 运行 Playground
 
-[Playground](apps/playground/) 是随源码提供的本地示例应用，用于体验 SDK 的转写、配音和音色创建。它不包含在 SDK 发行包中，开发和使用 SDK 不需要启动它。
+[Playground](https://github.com/anwen0724/speechio/tree/v0.5.0/apps/playground) 是随源码提供的本地示例应用，用于体验 SDK 的转写、配音和音色创建。它不包含在 SDK 发行包中，开发和使用 SDK 不需要启动它。
 
-在 Windows 上双击仓库根目录的 [playground.bat](playground.bat)，即可打开浏览器转写、配音和管理音色。首次启动会按锁文件准备环境，可能下载数 GB 依赖，无需手动打包 SDK。
+在 Windows 上双击仓库根目录的 [playground.bat](https://github.com/anwen0724/speechio/blob/v0.5.0/playground.bat)，即可打开浏览器转写、配音和管理音色。首次启动会按锁文件准备环境，可能下载数 GB 依赖，无需手动打包 SDK。
 
 | 任务 | 模型目录 |
 | --- | --- |
-| 录音转写、自动填写参考文本 | [SenseVoiceSmall](docs/recognition.md)：`.runtime/models/SenseVoiceSmall/` |
-| 语音合成、音色设计与克隆 | [VoxCPM2](docs/synthesis.md)：`.runtime/models/VoxCPM2/` |
+| 录音转写、自动填写参考文本 | [SenseVoiceSmall](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/recognition.md)：`.runtime/models/SenseVoiceSmall/` |
+| 语音合成、音色设计与克隆 | [VoxCPM2](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/synthesis.md)：`.runtime/models/VoxCPM2/` |
 
 **Windows 快捷启动**（任选一条）：
 
@@ -153,13 +170,13 @@ uv run --locked -m apps.playground --help
 
 ## 本地开发
 
-在仓库根目录执行一次：
+首次开发或锁文件变更后，在仓库根目录执行：
 
 ```powershell
 uv sync --locked
 ```
 
-SDK 开发、新模型接入、真实推理、Playground 和测试共用根目录的 `.venv/`。[pyproject.toml](pyproject.toml) 声明依赖，[uv.lock](uv.lock) 锁定版本。默认开发组启用 SpeechIO 的 `sensevoice` 和 `voxcpm` 可选项，并安装检查工具和 Playwright。其他项目安装 SDK 时仍按需选择模型。
+SDK 开发、新模型接入、真实推理、Playground 和测试共用根目录的 `.venv/`。[pyproject.toml](https://github.com/anwen0724/speechio/blob/v0.5.0/pyproject.toml) 声明依赖，[uv.lock](https://github.com/anwen0724/speechio/blob/v0.5.0/uv.lock) 锁定版本。默认开发组启用 SpeechIO 的 `sensevoice` 和 `voxcpm` 可选项，并安装检查工具和 Playwright。其他项目安装 SDK 时仍按需选择模型。
 
 uv 以可编辑方式安装当前仓库。**修改 SDK 或应用的 Python 代码后，重启应用即可**；只改静态页面时刷新浏览器。开发和运行都不需要构建 Wheel。
 
@@ -185,7 +202,7 @@ uv run --locked pyright                  # SDK 默认类型检查范围
 uv run --locked pytest                   # 常规测试，无需真实模型、浏览器或云服务
 ```
 
-[SDK 检查](tools/check.py)覆盖源码、测试、工程工具、Python 示例、类型声明和共用测试夹具。修改 SDK 公共接口时，还要核对受影响的示例调用。按需排查时可单独运行：
+[SDK 检查](https://github.com/anwen0724/speechio/blob/v0.5.0/tools/check.py)覆盖源码、测试、工程工具、Python 示例、类型声明和共用测试夹具。修改 SDK 公共接口时，还要核对受影响的示例调用。按需排查时可单独运行：
 
 ```powershell
 uv run --locked pytest tests/architecture
@@ -197,7 +214,7 @@ uv run --locked pytest tests/test_lifecycle.py tests/test_model_failures.py
 uv run --locked pytest tests/architecture/test_import.py::test_import_without_network_or_child_processes
 ```
 
-开发环境和模型文件准备好后，可在当前 PowerShell 会话中限制 uv 和 Hugging Face Hub 的网络访问。环境变量不能替代系统级断网验证：
+开发环境和模型文件准备好后，可在当前 PowerShell 会话中限制 uv 和 Hugging Face Hub 的网络访问。设置只对当前会话生效：
 
 ```powershell
 $env:HF_HUB_OFFLINE = "1"
@@ -250,7 +267,7 @@ uv run --locked python tools/verify_sensevoice.py .runtime/models/SenseVoiceSmal
 uv run --locked python tools/verify_voxcpm.py .runtime/models/VoxCPM2 artifacts/listen --device cuda
 ```
 
-识别的 `--expected-language` 用于核对自动识别结果，非普通话样本按需调整或省略；`--language` 是第二次转写的提示。合成脚本检查音频和音色复用，音质及相似度仍需[按文稿试听](docs/local-models.md#实际模型专项验证)。两个模型的[联合验证](docs/local-models.md#两个本地模型联合验证)包括忙碌拒绝和关闭，按步骤执行。专项脚本均支持 `--help`。
+识别的 `--expected-language` 用于核对自动识别结果，非普通话样本按需调整或省略；`--language` 是第二次转写的提示。合成脚本检查音频和音色复用，音质及相似度仍需[按文稿试听](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/local-models.md#实际模型专项验证)。两个模型的[联合验证](https://github.com/anwen0724/speechio/blob/v0.5.0/docs/local-models.md#两个本地模型联合验证)包括忙碌拒绝和关闭，按步骤执行。专项脚本均支持 `--help`。
 
 ## 构建与发行验证
 
@@ -261,7 +278,7 @@ uv run --locked python tools/verify_package.py
 uv run --locked python tools/verify_package.py --wheelhouse artifacts/wheels
 ```
 
-[发行验证](tools/verify_package.py)从源码包构建 Wheel，检查内容和依赖声明，再用独立环境的 pip 离线安装基础包，核对依赖、导入位置及类型标记。默认先下载基础依赖 Wheel；`--wheelhouse` 只替代这一步。需要 Python 提供 `venv` 和 `ensurepip`。临时目录不可写时先检查权限和占用。
+[发行验证](https://github.com/anwen0724/speechio/blob/v0.5.0/tools/verify_package.py)从源码包构建 Wheel，检查内容和依赖声明，再用独立环境的 pip 离线安装基础包，核对依赖、导入位置及类型标记。默认先下载基础依赖 Wheel；`--wheelhouse` 只替代这一步。需要 Python 提供 `venv` 和 `ensurepip`。临时目录不可写时先检查权限和占用。
 
 成功后 `dist/` 包含源码包 `speechio-0.5.0.tar.gz` 和标准 Python 安装包 `speechio-0.5.0-py3-none-any.whl`。上述命令都不发布。
 
@@ -281,12 +298,12 @@ python -m pip install "./dist/speechio-0.5.0-py3-none-any.whl[sensevoice,voxcpm]
 <details>
 <summary>用 Wheel 验证 Windows x64 上的 CUDA 运行组合</summary>
 
-若要在 Windows x64 上复核发行包的 CUDA 模型组合，另选一个尚不存在的临时验收目录，使用已验证的 Wheel 和匹配的 PyTorch 构建。以下 PowerShell 命令只用于独立安装，不覆盖开发环境：
+若要在 Windows x64、Python 3.12 上复核发行包的 CUDA 模型组合，另选一个尚不存在的临时验收目录，使用已验证的 Wheel 和匹配的 PyTorch 构建。以下 PowerShell 命令只用于独立安装，不覆盖开发环境：
 
 ```powershell
 uv venv --python 3.12 artifacts/wheel-test
 $py = "artifacts/wheel-test/Scripts/python.exe"
-uv pip install --python $py --index https://download.pytorch.org/whl/cu128 --no-deps "torch==2.8.0+cu128" "torchaudio==2.8.0+cu128"
+uv pip install --python $py --index https://download.pytorch.org/whl/cu128 --no-deps "torch==2.11.0+cu128" "torchaudio==2.11.0+cu128"
 uv pip install --python $py "dist/speechio-0.5.0-py3-none-any.whl[sensevoice,voxcpm]"
 uv pip check --python $py
 & $py -I -c "import speechio, torch; print(speechio.__file__, torch.__version__, torch.cuda.is_available())"
@@ -302,3 +319,7 @@ uv pip check --python $py
 音色特征及录音按私有数据处理。保留需要的试听资料后，清理本次创建的临时验收目录；日常开发不执行此步骤。
 
 </details>
+
+## 许可证
+
+SpeechIO 采用 [MIT 许可证](https://github.com/anwen0724/speechio/blob/v0.5.0/LICENSE)。第三方依赖及模型权重分别适用各自的许可证。

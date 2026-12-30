@@ -1,6 +1,6 @@
 # 选择本地模型并管理实例
 
-以下接口对应 [SpeechIO 0.5.0 开发版](../README.md#使用开发版)。使用 0.4.0 时请查阅 [PyPI 上的对应版本说明](https://pypi.org/project/speechio/0.4.0/)。
+以下接口适用于 [SpeechIO 0.5.0](../README.md#从-pypi-安装)。从 0.4.0 迁移请先阅读[版本变更说明](../CHANGELOG.md)。
 
 公共入口从 `speechio` 导入，异常从 `speechio.errors` 导入。音频、转写、合成和音色数据分别见 [Audio](../README.md#读取和保存音频)、[识别](recognition.md)、[合成与音色](synthesis.md)。
 
@@ -9,13 +9,25 @@
 | 接口 | 约定 |
 | --- | --- |
 | `Audio(source)` | `str` 或 `pathlib.Path` 指向本地普通文件，`bytes` 为包含文件头的完整音频。构造时读取独立快照和元信息，不接收裸 PCM 字节 |
-| `Audio.from_samples(samples, sample_rate)` | NumPy float32 / float64，按帧排列，一维为单声道，二维为（帧数，声道数）。采样必须有限；掩码数组须由应用先处理缺失值并转换为普通数组。采样率为正整数 Hz，返回相同浮点精度的 WAV |
+| `Audio.from_samples(samples, sample_rate)` | NumPy float32 / float64，按帧排列，一维为单声道，二维为（帧数，声道数）。采样必须有限；掩码数组须由应用先处理缺失值并转换为普通数组。采样率为正整数 Hz，返回相同浮点精度的 WAV，扩展头报告为 WAVEX |
 | `data`、`format`、`subtype` | 完整编码字节、实际容器或格式、采样编码。例如 WAV 与 FLOAT，不能仅凭扩展名推断 |
 | `sample_rate`、`channels`、`frames`、`duration` | 采样率（Hz）、声道数、每声道帧数、时长（秒）。帧数乘声道数为标量采样总数 |
 | `samples()` | 解码为独立的二维 float64 数组；单声道也是（帧数，1）。不可解码或非有限值抛出 `InputError` |
 | `save(path)` | 写出原编码字节，不按扩展名转码。成功返回 `None`；不会创建缺失的父目录 |
 
-能从文件结构判定的截断在读取时报告。读取成功后，查看属性和原样保存不要求完整解码。仅在解码时才发现的损坏会使取采样或准备任务输入失败，原编码字节仍可取出和保存。
+例如，手机录音可直接传入 `Audio("memo.m4a")`，也可以把同一份文件字节用于识别或克隆。只接受单音轨录音，允许内嵌封面。多音轨、视频、依赖外部资源的容器和不支持的编码会触发 `InputError`。
+
+| `format` | `subtype` |
+| --- | --- |
+| WAV、WAVEX | PCM_U8、PCM_16、PCM_24、PCM_32、FLOAT、DOUBLE、ALAW、ULAW |
+| FLAC | PCM_S8、PCM_16、PCM_24 |
+| MP3 | MPEG_LAYER_III |
+| M4A | AAC、ALAC |
+| AAC（ADTS） | AAC |
+| WEBM | OPUS |
+| OGG | OPUS、VORBIS |
+
+帧数按解码后实际可用的信号计算。没有可靠长度时，构造快照会逐块解码计数。没有明确标记的编码填充不会被猜测性裁剪，因此时长可能与采集时不同。能从文件结构判定的截断在读取时报告。读取成功后，查看属性和原样保存不要求完整解码。仅在解码时才发现的损坏会使取采样或准备任务输入失败，原编码字节仍可取出和保存。
 
 `Audio.save` 和 `VoiceData.save` 都需要文件名。直接传入 `"copy.wav/"` 等以路径分隔符结尾的字符串会收到 `InputError`。如果先构造 `Path("copy.wav/")`，末尾分隔符已经消失，保存时会按 `copy.wav` 处理并可能替换已有文件。接收用户输入时，建议将目标字符串直接传给 `save`。
 

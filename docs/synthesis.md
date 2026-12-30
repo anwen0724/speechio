@@ -1,8 +1,8 @@
 # 让文本发声
 
-以下示例使用 [SpeechIO 0.5.0 开发版](../README.md#使用开发版)的合成和音色接口，不能直接用于 PyPI 上的 0.4.0。
+以下示例适用于 [SpeechIO 0.5.0](../README.md#从-pypi-安装)，安装时选择 `voxcpm` 可选项。
 
-安装带 `voxcpm` 的 SpeechIO，准备 [OpenBMB/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的本地模型。保留原始说明、许可证和同一版本的文件。至少需要 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`model.safetensors`、`audiovae.pth`。使用本地分词器和模型库，不运行目录中的脚本。模型和素材只选可信来源。若准备时报告 `ConfigurationError`，即使文件齐全，也应检查权重是否完整且与配置匹配。修复原目录后，处于 `IDLE` 的实例可以重新 `prepare()`。
+准备 [OpenBMB/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的本地模型。保留原始说明、许可证和同一版本的文件。至少需要 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`model.safetensors`、`audiovae.pth`。使用本地分词器和模型库，不运行目录中的脚本。模型和素材只选可信来源。若准备时报告 `ConfigurationError`，即使文件齐全，也应检查权重是否完整且与配置匹配。修复原目录后，处于 `IDLE` 的实例可以重新 `prepare()`。
 
 ```python
 from speechio import LocalModel, VoxCPMOptions, synthesize
@@ -22,7 +22,7 @@ second.save("second.wav")
 
 `synthesize(text, *, model, voice=None, reference=None, description=None, instruction=None, options=None) -> Audio`。省略声音即可普通合成，传模型配置会在返回前释放一次性实例。长稿由应用拆成适当的段落，复用实例可以省去反复加载。每段独立指定声音、指令及选项，上一段不会设置下一段的声音。先试听，再决定是否替换已有文件。
 
-- 返回完整的 48 kHz 单声道 float32 WAV。可直接传给 `recognize`，也可读取 `.data`。没有检测到模型正常结束的依据、波形不完整或全零时抛出 `ResultError`。普通合成没有固定说话人。模型可能读错文字、漏读、偏离预期声音，甚至生成非语音；有一次短句搭配“轻快而温柔”指令时未听到目标句。使用完整语句、明确“用……语气说话”，并试听确认。SDK 不擅自调用识别模型判断内容或重做。
+- 返回完整的 48 kHz 单声道 float32 WAV。可直接传给 `recognize`，也可读取 `.data`。没有检测到模型正常结束的依据、波形不完整或全零时抛出 `ResultError`。普通合成没有固定说话人。若要在多段文稿中复用同一音色，可先[创建音色数据](#创建音色数据)。
 - `instruction` 是语速、语气、情绪、风格的自然语言提示，不是精确倍速。留空时传 `None`，不要传空字符串。描述和指令不加半角括号，SDK 会按模型约定添加。不要把模型指令写到正文起始的括号里。
 - `VoxCPMOptions(steps=10)` 是模型专属能力，整数 4–20。步数影响速度和听感，建议先用默认值。
 - SDK 合并连续空白，拒绝空文本、空字符、保留序列 `<|` 及无效 Unicode。目标（含描述、指令和分隔符）与参考文本分别最多 8192 字符、2000 个模型文本单元。还须满足 8192 的模型上下文及生成预算。字符数不等于模型单元数；过长时自行缩短。SDK 不自动拆分、改写数字或反复重试。
@@ -69,7 +69,7 @@ synthesize("岸边的灯亮了。", model=model, voice=loaded).save("next.wav")
 
 ## 保存和加载音色数据
 
-已有的版本 1 音色文件无需转换。`.siov` 路径先交给 `VoiceData`，再将对象传入 `voice`。
+本节的版本 1 指 SpeechIO 的 `SIOV` 音色文件格式，不是 SDK 版本号。`.siov` 路径先交给 `VoiceData`，再将对象传入 `voice`。
 
 - **本地文件**：用 `voice.save(path)` 保存完整数据，成功后替换目标。用 `VoiceData(path)` 加载。推荐扩展名为 `.siov`。
 - **应用自己的存储**：把 `voice.data` 的完整字节写入数据库或其他存储。需要复用时，取出原字节传给 `VoiceData(data)`。名称、归属和样音由应用另行保存。
