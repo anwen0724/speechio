@@ -20,7 +20,7 @@ from speechio import list_models, support
 assert list_models()
 assert support('iic/SenseVoiceSmall').recognition
 if {'torch', 'torchaudio', 'funasr', 'voxcpm', 'soxr', 'safetensors',
-    'torchcodec', 'transformers'} & sys.modules.keys():
+    'torchcodec', 'transformers', 'av', 'soundfile'} & sys.modules.keys():
     raise RuntimeError("model dependency loaded during query")
 
 if events:

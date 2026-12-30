@@ -40,6 +40,10 @@ def allowed(source: str, target: str) -> bool:
     if not target.startswith("speechio."):
         if target == "speechio" or target.split(".")[0] == "apps":
             return False
+        if target.split(".")[0] == "av":
+            return source == "speechio.audio._codec"
+        if target.split(".")[0] == "soundfile":
+            return False
         if target.split(".")[0] == "soxr":
             return source == "speechio.audio.adapt"
         return target.split(".")[0] not in {
@@ -134,6 +138,9 @@ def test_check_distinguishes_legal_and_illegal_asr_edges(code: str, ok: bool) ->
 
 
 def test_dynamic_imports_and_audio_ownership() -> None:
+    assert allowed("speechio.audio._codec", "av")
+    assert not allowed("speechio.tts.task", "av.audio")
+    assert not allowed("speechio.audio", "soundfile")
     assert allowed("speechio.audio.adapt", "soxr")
     assert allowed("speechio.audio", "speechio.audio._wav")
     assert not allowed("speechio.tts.voice.task", "soxr")

@@ -4,6 +4,7 @@ import io
 import sys
 import wave
 from importlib.metadata import distribution
+from importlib.util import find_spec
 from pathlib import Path
 from zlib import crc32
 
@@ -28,6 +29,7 @@ for name in ("VoiceData", "VoiceReference"):
     assert getattr(tts_voice, name) is getattr(speechio, name)
 assert "speechio.tts.task" not in sys.modules and "speechio.tts.voice.task" not in sys.modules
 
+assert find_spec("av") is not None and find_spec("soundfile") is None
 buffer = io.BytesIO()
 with wave.open(buffer, "wb") as recording:
     recording.setparams((1, 2, 16000, 0, "NONE", ""))

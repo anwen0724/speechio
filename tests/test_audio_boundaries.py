@@ -6,12 +6,13 @@ import sys
 from pathlib import Path
 from typing import Literal
 
+import av
 import numpy as np
 import pytest
-import soundfile as sf
 
 from speechio import Audio, LocalModel, VoiceReference, create_voice, recognize, synthesize
 from speechio._adapters import sensevoice
+from speechio.audio import _codec
 from speechio.audio.adapt import mono_samples
 from speechio.errors import DependencyError, ExecutionError, InputError
 
@@ -77,7 +78,15 @@ def test_non_native_float_view_preserves_values(dtype, subtype: str) -> None:
 
 def test_independent_size_and_decode_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     small = io.BytesIO()
-    sf.write(small, np.zeros((4096, 2)), 16000, format="FLAC", subtype="PCM_16")
+    with av.open(small, "w", format="flac", options={"metadata_header_padding": "0"}) as dst:
+        stream = dst.add_stream("flac", rate=16000)
+        stream.codec_context.layout = "stereo"
+        frame = av.AudioFrame.from_ndarray(
+            np.zeros((1, 8192), dtype=np.int16), format="s16", layout="stereo"
+        )
+        frame.sample_rate = 16000
+        for packet in stream.encode(frame) + stream.encode(None):
+            dst.mux(packet)
     compressed = small.getvalue()
     assert len(compressed) < 4096
     monkeypatch.setattr("speechio.audio._MAX_SAMPLES", 8192)
@@ -91,7 +100,7 @@ def test_oversize_payload_rejected_before_encoding(monkeypatch: pytest.MonkeyPat
     def unexpected(*args, **kwargs):
         pytest.fail("Known oversized input reached the encoder")
 
-    monkeypatch.setattr(sf, "write", unexpected)
+    monkeypatch.setattr(_codec, "encode", unexpected)
     values = np.broadcast_to(np.float64(0.5), 8_388_609)
     with pytest.raises(InputError):
         Audio.from_samples(values, 16000)
@@ -120,12 +129,13 @@ def test_mask_cannot_hide_input(hidden: float) -> None:
 
 def test_exact_encoded_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     samples = np.arange(64, dtype=np.float64)[::-2]
-    reference = io.BytesIO()
-    sf.write(reference, samples, 192000, format="WAV", subtype="DOUBLE")
-    size = len(reference.getvalue())
+    reference = Audio.from_samples(samples, 192000).data
+    assert reference[:4] == b"RIFF" and reference[8:12] == b"WAVE"
+    size = int.from_bytes(reference[4:8], "little") + 8
+    assert size == len(reference)
     # Move only the budget; the real encoder still writes and finalizes its header.
     monkeypatch.setattr("speechio.audio._MAX_BYTES", size)
-    for audio in (Audio(reference.getvalue()), Audio.from_samples(samples, 192000)):
+    for audio in (Audio(reference), Audio.from_samples(samples, 192000)):
         assert len(audio.data) == size and audio.subtype == "DOUBLE"
         np.testing.assert_array_equal(audio.samples(), samples[:, None])
     monkeypatch.setattr("speechio.audio._MAX_BYTES", size - 1)
@@ -166,11 +176,13 @@ def test_deferred_decode_and_short_read(tmp_path: Path, monkeypatch: pytest.Monk
     data = riff(STEREO + chunk(b"data", FRAME * 2))
     calls = []
 
-    def short_read(self, frames, **kwargs):
-        calls.append(frames)
-        return np.zeros((frames - 1, 2))
+    def short_read(data, wave):
+        calls.append(wave.frames)
+        yield av.AudioFrame.from_ndarray(
+            np.zeros((1, 2), dtype=np.int16), format="s16", layout="stereo"
+        )
 
-    monkeypatch.setattr(sf.SoundFile, "read", short_read)
+    monkeypatch.setattr(_codec, "_wave_frames", short_read)
     audio = Audio(data)
     target = tmp_path / "copy.wav"
     audio.save(target)

@@ -1,12 +1,36 @@
-"""Validate RIFF bounds independently of the decoder's tolerance for short input."""
+"""Validate WAVE before decoding: RIFF alignment bytes are not audio samples."""
 
+from dataclasses import dataclass
 from typing import Literal
 
 from ..errors import InputError
 
+# Keyed by format tag and stored bits per sample. No fallback to a guessed codec.
+_ENCODINGS = {
+    (1, 8): ("PCM_U8", "pcm_u8"),
+    (1, 16): ("PCM_16", "pcm_s16"),
+    (1, 24): ("PCM_24", "pcm_s24"),
+    (1, 32): ("PCM_32", "pcm_s32"),
+    (3, 32): ("FLOAT", "pcm_f32"),
+    (3, 64): ("DOUBLE", "pcm_f64"),
+    (6, 8): ("ALAW", "pcm_alaw"),
+    (7, 8): ("ULAW", "pcm_mulaw"),
+}
 
-def declared_frames(data: bytes) -> int | None:
-    """Return the exact frame count only for fixed-width PCM or floating-point WAVE."""
+
+@dataclass(frozen=True, slots=True)
+class Wave:
+    format: str
+    subtype: str
+    codec: str
+    rate: int
+    channels: int
+    width: int
+    offset: int
+    frames: int
+
+
+def parse(data: bytes) -> Wave | None:
     if data[:4] not in (b"RIFF", b"RIFX") or data[8:12] != b"WAVE":
         return None
     order: Literal["little", "big"] = "little" if data[:4] == b"RIFF" else "big"
@@ -14,47 +38,58 @@ def declared_frames(data: bytes) -> int | None:
     if not 12 <= end <= len(data):
         raise InputError("Invalid WAVE container size")
 
-    width = None
-    size = None
-    offset = 12
-    while offset < end:
-        if offset + 8 > end:
+    fmt = b""
+    size = offset = 0
+    pos = 12
+    while pos < end:
+        start = pos + 8
+        if start > end:
             raise InputError("Incomplete WAVE chunk header")
-        name = data[offset : offset + 4]
-        length = int.from_bytes(data[offset + 4 : offset + 8], order)
-        start = offset + 8
+        name = data[pos : pos + 4]
+        length = int.from_bytes(data[pos + 4 : start], order)
         if start + length > end:
             raise InputError("WAVE chunk exceeds container")
         if name == b"fmt ":
-            width = _frame_width(data[start : start + min(length, 40)], order)
+            if fmt or length < 16:
+                raise InputError("Invalid WAVE format block")
+            fmt = data[start : start + min(length, 40)]
         elif name == b"data":
-            size = length
-        # A final odd-sized payload may end at EOF. Padding is never a sample.
-        offset = start + length + (length & 1)
+            if offset:
+                raise InputError("Multiple WAVE payloads")
+            offset, size = start, length
+        pos = start + length + (length & 1)
 
-    if not size:
-        raise InputError("Missing or empty WAVE data")
-    if width is None:
-        return None
-    frames, remainder = divmod(size, width)
-    if remainder:
-        raise InputError("Incomplete WAVE sample frame")
-    return frames
-
-
-def _frame_width(fmt: bytes, order: Literal["little", "big"]) -> int | None:
-    if len(fmt) < 16:
-        raise InputError("Incomplete WAVE format")
-    encoding = int.from_bytes(fmt[:2], order)
-    if encoding == 0xFFFE:  # WAVEFORMATEXTENSIBLE stores the subtype in a GUID.
-        if len(fmt) < 40:
-            raise InputError("Incomplete extensible WAVE format")
-        encoding = int.from_bytes(fmt[24:28], order)
-    if encoding not in (1, 3):  # Compressed block sizes are not sample frame sizes.
-        return None
+    if not fmt or not size:
+        raise InputError("Missing WAVE format or samples")
+    tag = int.from_bytes(fmt[:2], order)
     channels = int.from_bytes(fmt[2:4], order)
-    alignment = int.from_bytes(fmt[12:14], order)
+    rate = int.from_bytes(fmt[4:8], order)
+    width = int.from_bytes(fmt[12:14], order)
     bits = int.from_bytes(fmt[14:16], order)
-    if not alignment or alignment != channels * ((bits + 7) // 8):
+    extensible = tag == 0xFFFE
+    if extensible:
+        if (
+            len(fmt) < 40
+            or int.from_bytes(fmt[16:18], order) < 22
+            or fmt[28:40] != bytes.fromhex("00001000800000aa00389b71")
+        ):
+            raise InputError("Invalid WAVE extensible format")
+        tag = int.from_bytes(fmt[24:28], order)
+    encoding = _ENCODINGS.get((tag, bits))
+    if encoding is None:
+        raise InputError("Unsupported WAVE sample encoding")
+    if not width or width != channels * (bits // 8) or size % width:
         raise InputError("Invalid WAVE frame alignment")
-    return alignment
+    subtype, codec = encoding
+    if bits > 8:
+        codec += "le" if order == "little" else "be"
+    return Wave(
+        "WAVEX" if extensible else "WAV",
+        subtype,
+        codec,
+        rate,
+        channels,
+        width,
+        offset,
+        size // width,
+    )
