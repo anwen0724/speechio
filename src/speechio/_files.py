@@ -35,10 +35,11 @@ def read_bytes(source: object, limit: int) -> bytes:
 def save_bytes(target: object, data: bytes) -> None:
     if not isinstance(target, (str, Path)):
         raise InputError("Expected a destination path")
-    path = Path(target)
-    temporary = path.with_name(f".speechio-{uuid4().hex}.tmp") if path.name else None
-    if temporary is None:
+    # Path would silently turn "file/" and "file/." into the existing file.
+    if os.path.basename(target) in ("", ".", ".."):
         raise InputError("Expected a file name")
+    path = Path(target)
+    temporary = path.with_name(f".speechio-{uuid4().hex}.tmp")
     pending = False
     try:
         # Use a single exclusive create. On Windows tempfile can keep retrying

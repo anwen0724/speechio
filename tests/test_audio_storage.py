@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from speechio import Audio, LocalModel, VoiceReference, create_voice
-from speechio.errors import StorageError
+from speechio.errors import InputError, StorageError
 
 
 @pytest.fixture(params=["audio", "voice"])
@@ -21,6 +21,21 @@ def outputs(request, tmp_path: Path, speaker):
     return create_voice(model=model, reference=VoiceReference(first)), create_voice(
         model=model, reference=VoiceReference(first, "test")
     )
+
+
+def test_missing_filename_cannot_replace_or_create_a_file(tmp_path: Path, outputs) -> None:
+    output, _ = outputs
+    existing = tmp_path / "original"
+    existing.write_bytes(b"old")
+    for target in (existing, tmp_path / "new"):
+        for separator in {os.sep, "/"}:
+            for last in ("", ".", ".."):
+                with pytest.raises(InputError):
+                    output.save(f"{target}{separator}{last}")
+                assert existing.read_bytes() == b"old"
+                assert list(tmp_path.iterdir()) == [existing]
+    output.save(str(existing))
+    assert existing.read_bytes() == output.data
 
 
 @pytest.mark.parametrize("existing", [True, False])
