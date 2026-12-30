@@ -31,19 +31,22 @@ class LocalModel:
 
     def open(self) -> Instance:
         capabilities, build = lookup(self.model_id)
-        if self.device not in capabilities.devices:
-            raise ConfigurationError(
-                f"{self.model_id} (local): available devices: {capabilities.devices}"
-            )
-        if not self.directory:
-            raise ConfigurationError(f"{self.model_id} (local): specify a model directory")
-        try:
-            directory = Path(self.directory).resolve(strict=True)
-            if not directory.is_dir():
-                raise NotADirectoryError
-        except (OSError, TypeError, ValueError, RuntimeError):
-            raise ConfigurationError(f"{self.model_id} (local): invalid model directory") from None
-        return Instance(capabilities, Settings(directory, self.device), build())
+        settings = _local_settings(capabilities, self.directory, self.device)
+        return Instance(capabilities, settings, build())
+
+
+def _local_settings(info: ModelSupport, directory: object, device: object) -> Settings:
+    if not isinstance(device, str) or device not in info.devices:
+        raise ConfigurationError(f"{info.model_id} (local): available devices: {info.devices}")
+    if not isinstance(directory, (str, Path)) or not directory:
+        raise ConfigurationError(f"{info.model_id} (local): specify a model directory")
+    try:
+        path = Path(directory).resolve(strict=True)
+        if not path.is_dir():
+            raise NotADirectoryError
+    except (OSError, TypeError, ValueError, RuntimeError):
+        raise ConfigurationError(f"{info.model_id} (local): invalid model directory") from None
+    return Settings(path, device)
 
 
 @contextmanager

@@ -35,7 +35,7 @@ for info in list_models():
         print(info.model_id, info.devices)
 ```
 
-已知模型标识时，`support(model_id) -> ModelSupport` 返回与列表中该项一致的支持信息。标识区分大小写，未找到时抛出 `ConfigurationError`。
+已知模型标识时，`support(model_id) -> ModelSupport` 返回与列表中该项一致的支持信息。标识须为区分大小写的字符串，类型不符或未找到时抛出 `ConfigurationError`。
 
 两个查询只读取 SDK 的支持声明。只安装基础包即可使用，不联网、不加载推理库或模型，也不扫描本地目录或探测设备。即使本机没有权重，列表仍包含该模型。
 
@@ -94,7 +94,7 @@ except UnsupportedError as error:
 
 `LocalModel(model_id, directory, device="cpu")` 是不可变的配置。选用 `cuda` 需要相符的 PyTorch 和驱动，不可用时不会退回 CPU。用配置直接调用会在此次任务结束时关闭。对多段任务使用 `with local.open() as instance:`，或在 `finally` 中 `instance.close()`。不同实例独立加载，注意内存及显存占用。
 
-`open()` 核对标识、设备选项和目录，得到 `Instance`。其 `.capabilities` 是所选接入的支持范围，`.device` 是选定设备，`.state` 是即时状态。对同一实例的提交和关闭不用自行加锁，但状态查询不预留资源。用 `prepare()` 提前加载，或由第一次有效调用加载。
+`open()` 要求模型标识和设备是受支持的字符串，目录是指向现有文件夹的非空字符串或 `pathlib.Path`。配置不符时抛出 `ConfigurationError`。成功时返回 `Instance`，其 `.capabilities` 是所选接入的支持范围，`.device` 是选定设备，`.state` 是即时状态。对同一实例的提交和关闭不用自行加锁，但状态查询不预留资源。用 `prepare()` 提前加载，或由第一次有效调用加载。
 
 | State | 应用如何处理 |
 | --- | --- |

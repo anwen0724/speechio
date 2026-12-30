@@ -16,7 +16,9 @@ def bindings() -> tuple[Binding, ...]:
     )
 
 
-def lookup(model_id: str) -> Binding:
+def lookup(model_id: object) -> Binding:
+    if not isinstance(model_id, str):
+        raise ConfigurationError("Expected a local model ID string")
     for info, build in bindings():
         if info.model_id == model_id:
             return info, build
