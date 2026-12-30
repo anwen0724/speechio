@@ -4,7 +4,7 @@ SpeechIO 是面向 Python 应用的语音处理 SDK，提供音频读写、语�
 
 **版本提示：** [PyPI 已发布版为 0.4.0](https://pypi.org/project/speechio/0.4.0/)。本仓库正在开发 **0.5.0**，尚未发布。两个版本的接口不同，本文的 Python 示例、模型可选项和 Playground 均对应 0.5.0。
 
-[从 PyPI 安装](#从-pypi-安装) · [使用开发版](#使用开发版) · [运行 Playground](#运行-playground) · [Python 示例](#运行示例) · [开发与检查](#本地开发) · [专项验证](#专项验证) · [构建发行](#构建与发行验证)
+[从 PyPI 安装](#从-pypi-安装) · [使用开发版](#使用开发版) · [Python 示例](#运行示例) · [运行 Playground](#运行-playground) · [开发与检查](#本地开发) · [专项验证](#专项验证) · [构建发行](#构建与发行验证)
 
 ## 从 PyPI 安装
 
@@ -28,7 +28,7 @@ python -m pip install "speechio[sensevoice,voxcpm]==0.5.0"   # 两项模型能�
 
 ## 使用开发版
 
-使用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在本仓库根目录执行 `uv sync --locked`，即可使用当前源码。开发版通过 SenseVoiceSmall 转写录音，通过 VoxCPM2 朗读、设计声音或根据参考录音配音。请另行准备[本地模型](docs/local-models.md)，SDK 不下载权重。
+使用 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在本仓库根目录执行 `uv sync --locked`，即可使用当前源码。开发版通过 SenseVoiceSmall 转写录音，通过 VoxCPM2 朗读、设计声音或根据参考录音配音。请另行准备[本地模型](docs/local-models.md)，SDK 不下载权重。 下文的仓库命令使用 PowerShell，从仓库根目录执行。已验证 Python 3.12.14 和 uv 0.12.15。
 
 如果要在另一个本地 uv 项目中联调，在**那个项目**的根目录执行以下命令，把路径换成 SpeechIO 仓库的实际位置：
 
@@ -37,53 +37,6 @@ uv add --editable "../speechio[sensevoice,voxcpm]"
 ```
 
 只使用一个模型时保留对应的可选项。VoxCPM 上游依赖 FunASR、Gradio 等库，但合成不需要识别模型或界面。需要离线安装或验收构建产物时，见[本地 Wheel 安装](#本地-wheel-安装)。
-
-## 运行 Playground
-
-在 Windows 上双击仓库根目录的 [playground.bat](playground.bat)，即可打开浏览器转写、配音和管理音色。首次启动会按锁文件准备环境，可能下载数 GB 依赖，无需手动打包 SDK。下文的仓库命令使用 PowerShell，从仓库根目录执行。已验证 Python 3.12.14 和 uv 0.12.15。
-
-| 任务 | 模型目录 |
-| --- | --- |
-| 录音转写、自动填写参考文本 | [SenseVoiceSmall](docs/recognition.md)：`.runtime/models/SenseVoiceSmall/` |
-| 语音合成、音色设计与克隆 | [VoxCPM2](docs/synthesis.md)：`.runtime/models/VoxCPM2/` |
-
-**Windows 快捷启动**（任选一条）：
-
-```powershell
-.\playground.bat                          # 默认 CUDA，自动打开浏览器
-.\playground.bat --device cpu             # 没有可用的 NVIDIA GPU
-.\playground.bat --port 8766 --no-open-browser
-```
-
-**直接用 uv 启动**（不依赖批处理脚本）：
-
-```powershell
-uv run -m apps.playground
-uv run --locked -m apps.playground --device cuda --open-browser
-uv run --locked -m apps.playground --help
-```
-
-打开 <http://127.0.0.1:8765/>。用 **Ctrl+C** 停止服务；关闭网页不会停止进程。端口占用时先关闭原进程或改用其他端口。启动器会把以下参数传给应用：
-
-| 参数 | 直接运行模块的默认值 | 说明 |
-| --- | --- | --- |
-| `--device cpu` / `--device cuda` | `cpu` | 初始设备，Windows 双击默认选 CUDA。也可在页面切换 |
-| `--models 路径` | `.runtime/models` | 包含模型子目录的根目录 |
-| `--data 路径` | `.data/playground` | 私有音色库目录，换目录会打开另一套数据 |
-| `--port 端口` | `8765` | 只监听本机回环地址 |
-| `--open-browser` / `--no-open-browser` | 不自动打开 | 服务绑定成功后才尝试打开页面 |
-
-[示例应用](apps/playground/)随源码提供，不包含在 SDK Wheel 中。首次执行任务才加载模型；切换模型或设备后，下一次执行会更换实例。
-
-- **语音识别**：选取或拖入不超过 16 MiB 的录音。请求时间信息后，可点击识别单元回听。可复制正文、下载 TXT，或把正文送到文稿区、把录音送到克隆区。
-- **语音合成**：输入文稿，可直接生成，也可从音色栏选用已有声音。继续写下一段时保留选择。回听、下载、恢复文稿和设置分别操作。
-- **音色**：按描述生成几段试听，选中一段进行克隆并换句复听；也可直接用已获授权的参考录音克隆。带参考文本时不支持表达指令。确认后可临时用于合成，或命名保存，在下次启动时继续使用。
-
-“查看 Python 示例”可复制对应操作的调用代码。独立执行前准备示例所需的同名录音或导出的音色文件，核对本地模型目录和输出路径。刷新或关闭页面会清空草稿、临时音色与生成记录，不会取消已受理的任务。先下载要保留的音频。
-
-**本机音色库**：首次读取时，Playground 在项目根目录下创建 `.data/playground/voices.sqlite3`，保存音色和样音。清理模型或重建开发环境时请保留 `.data/`。如果旧版已在 `.runtime/playground-data/` 保存过音色，用 `.\playground.bat --data .runtime/playground-data` 打开旧库。切换目录不会自动迁移或合并数据。
-
-交换单项音色请使用“更多操作 → 导出 .siov”；音色文件不含样音，导入时可选生成。音色数据能复现声音，带参考文本时包含原文，未加密。仅在可信个人电脑本机使用，限制目录和导出文件的访问，不转发端口。
 
 ## 第一次转写和配音
 
@@ -149,6 +102,55 @@ uv run --locked python examples/voice.py .runtime/models/VoxCPM2 artifacts/narra
 
 三个模型示例均可用 `--device cpu` 或 `--device cuda`，默认 CPU。识别可加 `--language zh`（默认自动识别）、`--timestamps`（输出时间）和 `--mix-down`（允许多声道取平均）。合成示例输出两段 WAV；音色示例生成试听、克隆、音色文件和重新加载后的配音。各脚本加 `--help` 查看参数。
 
+## 运行 Playground
+
+[Playground](apps/playground/) 是随源码提供的本地示例应用，用于体验 SDK 的转写、配音和音色创建。它不包含在 SDK 发行包中，开发和使用 SDK 不需要启动它。
+
+在 Windows 上双击仓库根目录的 [playground.bat](playground.bat)，即可打开浏览器转写、配音和管理音色。首次启动会按锁文件准备环境，可能下载数 GB 依赖，无需手动打包 SDK。
+
+| 任务 | 模型目录 |
+| --- | --- |
+| 录音转写、自动填写参考文本 | [SenseVoiceSmall](docs/recognition.md)：`.runtime/models/SenseVoiceSmall/` |
+| 语音合成、音色设计与克隆 | [VoxCPM2](docs/synthesis.md)：`.runtime/models/VoxCPM2/` |
+
+**Windows 快捷启动**（任选一条）：
+
+```powershell
+.\playground.bat                          # 默认 CUDA，自动打开浏览器
+.\playground.bat --device cpu             # 没有可用的 NVIDIA GPU
+.\playground.bat --port 8766 --no-open-browser
+```
+
+**直接用 uv 启动**（不依赖批处理脚本）：
+
+```powershell
+uv run -m apps.playground
+uv run --locked -m apps.playground --device cuda --open-browser
+uv run --locked -m apps.playground --help
+```
+
+打开 <http://127.0.0.1:8765/>。用 **Ctrl+C** 停止服务；关闭网页不会停止进程。端口占用时先关闭原进程或改用其他端口。启动器会把以下参数传给应用：
+
+| 参数 | 直接运行模块的默认值 | 说明 |
+| --- | --- | --- |
+| `--device cpu` / `--device cuda` | `cpu` | 初始设备，Windows 双击默认选 CUDA。也可在页面切换 |
+| `--models 路径` | `.runtime/models` | 包含模型子目录的根目录 |
+| `--data 路径` | `.data/playground` | 私有音色库目录，换目录会打开另一套数据 |
+| `--port 端口` | `8765` | 只监听本机回环地址 |
+| `--open-browser` / `--no-open-browser` | 不自动打开 | 服务绑定成功后才尝试打开页面 |
+
+首次执行任务才加载模型；切换模型或设备后，下一次执行会更换实例。
+
+- **语音识别**：选取或拖入不超过 16 MiB 的录音。请求时间信息后，可点击识别单元回听。可复制正文、下载 TXT，或把正文送到文稿区、把录音送到克隆区。
+- **语音合成**：输入文稿，可直接生成，也可从音色栏选用已有声音。继续写下一段时保留选择。回听、下载、恢复文稿和设置分别操作。
+- **音色**：按描述生成几段试听，选中一段进行克隆并换句复听；也可直接用已获授权的参考录音克隆。带参考文本时不支持表达指令。确认后可临时用于合成，或命名保存，在下次启动时继续使用。
+
+“查看 Python 示例”可复制对应操作的调用代码。独立执行前准备示例所需的同名录音或导出的音色文件，核对本地模型目录和输出路径。刷新或关闭页面会清空草稿、临时音色与生成记录，不会取消已受理的任务。先下载要保留的音频。
+
+**本机音色库**：首次读取时，Playground 在项目根目录下创建 `.data/playground/voices.sqlite3`，保存音色和样音。清理模型或重建开发环境时请保留 `.data/`。如果旧版已在 `.runtime/playground-data/` 保存过音色，用 `.\playground.bat --data .runtime/playground-data` 打开旧库。切换目录不会自动迁移或合并数据。
+
+交换单项音色请使用“更多操作 → 导出 .siov”；音色文件不含样音，导入时可选生成。音色数据能复现声音，带参考文本时包含原文，未加密。仅在可信个人电脑本机使用，限制目录和导出文件的访问，不转发端口。
+
 ## 本地开发
 
 在仓库根目录执行一次：
@@ -175,15 +177,15 @@ uv run --locked python -c "import torch; print(torch.__version__, torch.cuda.is_
 ### 日常检查
 
 ```powershell
-uv run --locked python tools/check.py    # 正式工程检查，遇到失败即停止
-uv run --locked ruff format              # 主动改写格式；其他检查不改写源码
-uv run --locked ruff format --check
-uv run --locked ruff check
-uv run --locked pyright
+uv run --locked python tools/check.py    # SDK 必检项，不运行 Playground 检查
+uv run --locked ruff format              # 全仓库格式化，会改写文件
+uv run --locked ruff format --check      # 全仓库格式检查
+uv run --locked ruff check               # 全仓库静态分析
+uv run --locked pyright                  # SDK 默认类型检查范围
 uv run --locked pytest                   # 常规测试，无需真实模型、浏览器或云服务
 ```
 
-[完整检查](tools/check.py)还会固定 Pyright 的运行环境、隔离测试目录并将跳过的必检用例视为失败。按需排查时可单独运行：
+[SDK 检查](tools/check.py)覆盖源码、测试、工程工具、Python 示例、类型声明和共用测试夹具。修改 SDK 公共接口时，还要核对受影响的示例调用。按需排查时可单独运行：
 
 ```powershell
 uv run --locked pytest tests/architecture
@@ -192,7 +194,6 @@ uv run --locked pytest tests/test_audio.py tests/test_audio_boundaries.py tests/
 uv run --locked pytest tests/test_asr.py
 uv run --locked pytest tests/test_tts.py tests/test_voice.py
 uv run --locked pytest tests/test_lifecycle.py tests/test_model_failures.py
-uv run --locked pytest tests/test_playground.py
 uv run --locked pytest tests/architecture/test_import.py::test_import_without_network_or_child_processes
 ```
 
@@ -231,10 +232,15 @@ uv sync --locked
 
 ## 专项验证
 
-**浏览器测试**需要本机 Chrome。以下命令检查 SDK 导入来源，并在临时端口和隔离数据目录启动应用。无需提前开网页，不提交模型任务。
+**Playground 专项**用于修改示例应用或其运行环境后验证。完整检查需要本机 Chrome，包含格式、静态分析、类型、应用及浏览器测试。测试使用隔离数据、临时端口和可控模型替身，无需提前启动应用或加载真实模型。两套检查都固定 Pyright 运行环境、隔离测试目录，必检用例跳过视为失败。
 
 ```powershell
-uv run --locked pytest apps/playground/tests
+uv run --locked python tools/check.py --playground     # 仅检查示例应用
+
+# 按需单独排查
+uv run --locked pytest apps/playground/tests/test_playground.py  # SDK 调用、本机接口及存储
+uv run --locked pytest apps/playground/tests/test_browser.py     # Chrome 页面交互
+uv run --locked pytest apps/playground/tests                     # 两组测试
 ```
 
 **真实模型验证**直接运行 SDK 脚本，无需启动应用。识别请准备有已知正文的短录音，替换文件名和期望短语。合成输出目录必须尚不存在。省略 `--device cuda` 使用 CPU。

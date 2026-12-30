@@ -38,7 +38,7 @@ def owner(module: str) -> str:
 
 def allowed(source: str, target: str) -> bool:
     if not target.startswith("speechio."):
-        if target == "speechio":
+        if target == "speechio" or target.split(".")[0] == "apps":
             return False
         if target.split(".")[0] == "soxr":
             return source == "speechio.audio.adapt"
@@ -111,6 +111,8 @@ def test_dependency_graph() -> None:
         ("from .._adapters import sensevoice", False),
         ("import speechio._adapters.sensevoice", False),
         ("from speechio import recognize", False),
+        ("from apps import playground", False),
+        ("import_module('apps.playground.service')", False),
         ("from ..tts import task", False),
         ("import_module('funasr')", False),
         ("import soxr", False),

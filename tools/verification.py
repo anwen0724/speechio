@@ -2,6 +2,7 @@
 
 import ast
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -45,6 +46,27 @@ def dynamic_imports(tree: ast.AST) -> set[str]:
             raise ValueError("Review dynamic import target: expected an absolute literal name")
         dependencies.add(name.value)
     return dependencies
+
+
+def unexpected_example_imports(source: str) -> set[str]:
+    """Return imports outside the SDK public API, NumPy and the standard library."""
+    tree = ast.parse(source)
+    modules = dynamic_imports(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "speechio":
+                modules.update(
+                    "speechio." + alias.name for alias in node.names if alias.name.startswith("_")
+                )
+            modules.add("." * node.level + (node.module or ""))
+    return {
+        name
+        for name in modules
+        if name.split(".")[0] not in sys.stdlib_module_names
+        and name not in {"numpy", "speechio", "speechio.errors"}
+    }
 
 
 def run_probe(python: Path, work: Path, *args: str | Path) -> None:

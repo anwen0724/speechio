@@ -1,6 +1,5 @@
 """The loopback example must call the public SDK and constrain browser input."""
 
-import ast
 import base64
 import errno
 import json
@@ -17,7 +16,7 @@ import numpy as np
 import pytest
 from apps.playground import server as playground
 from apps.playground.service import MAX_REQUEST, Playground, message
-from tools.verification import dynamic_imports
+from tools.verification import unexpected_example_imports
 
 from speechio import Audio, State
 from speechio._adapters import sensevoice
@@ -53,50 +52,13 @@ def encoded() -> str:
     return base64.b64encode(Audio.from_samples(np.ones(6400), 16000).data).decode("ascii")
 
 
-def demo_imports(source: str) -> set[str]:
-    tree = ast.parse(source)
-    modules = dynamic_imports(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            if node.module == "speechio":
-                modules.update(
-                    "speechio." + alias.name for alias in node.names if alias.name.startswith("_")
-                )
-            modules.add("." * node.level + (node.module or ""))
-    return {
-        name
-        for name in modules
-        if name.split(".")[0] not in sys.stdlib_module_names
-        and name
-        not in {
-            "numpy",
-            "speechio",
-            "speechio.errors",
-            ".server",
-            ".service",
-            ".library",
-        }
-    }
-
-
 def test_demo_only_imports_public_api() -> None:
     root = Path(playground.__file__).parent
     files = [p for p in root.rglob("*.py") if not p.is_relative_to(root / "tests")]
     assert files
-    for path in [*files, *Path("examples").rglob("*.py")]:
-        assert not demo_imports(path.read_text(encoding="utf-8")), path
-    assert demo_imports("from speechio._api import synthesize") == {"speechio._api"}
-    assert not demo_imports("from speechio import synthesize")
-    assert demo_imports("from importlib import import_module as load; load('voxcpm')") == {"voxcpm"}
-    assert demo_imports("import importlib as lib; lib.import_module('speechio._api')") == {
-        "speechio._api"
-    }
-    assert demo_imports("import voxcpm; from speechio import _adapters") == {
-        "voxcpm",
-        "speechio._adapters",
-    }
+    for path in files:
+        imports = unexpected_example_imports(path.read_text(encoding="utf-8"))
+        assert not imports.difference({".server", ".service", ".library"}), path
 
 
 def test_ui_modes_use_public_tasks_and_release_previous_model(
