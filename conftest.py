@@ -71,7 +71,7 @@ class Speaker:
         self.requests.append(kwargs)
         if self.fail:
             raise RuntimeError("sensitive text")
-        return ArrayTensor(self.samples), None, np.empty(self.count)
+        return ArrayTensor(self.samples), None, np.zeros((self.count, 4, 64), dtype=np.float32)
 
 
 @pytest.fixture

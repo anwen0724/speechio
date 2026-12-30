@@ -119,6 +119,17 @@ def _is_tuple(value: object) -> TypeGuard[tuple[Any, ...]]:
     return isinstance(value, tuple)
 
 
+def _shape(tensor: object) -> tuple[int, ...]:
+    shape = getattr(tensor, "shape", None)
+    if not _is_tuple(shape) or not all(type(dim) is int for dim in shape):
+        raise ResultError(f"{_LOCAL}: invalid tensor shape")
+    return shape
+
+
+def _is_array(value: object) -> TypeGuard[NDArray[Any]]:
+    return isinstance(value, np.ndarray)
+
+
 def _generate(
     model: Any, target: str, voice: Reference | VoiceData | None, steps: int
 ) -> NDArray[np.float32]:
@@ -147,19 +158,24 @@ def _generate(
     if not _is_tuple(response) or len(response) != 3:
         raise ResultError(f"{_LOCAL}: malformed synthesis response")
     wav, _, generated = response
-    shape = getattr(generated, "shape", ())
-    if not _is_tuple(shape) or not shape or type(shape[0]) is not int:
-        raise ResultError(f"{_LOCAL}: missing generation length")
+    shape = _shape(generated)
+    if len(shape) != 3 or shape[1:] != (4, 64):
+        raise ResultError(f"{_LOCAL}: invalid generation features")
     count = shape[0]
     if count >= budget:
         raise ResultError(f"{_LOCAL}: generation limit reached; try a shorter text")
-    if count < 1 or getattr(wav, "shape", None) != (1, count * 7680):
+    if count < 1 or _shape(wav) != (1, count * 7680):
         raise ResultError(f"{_LOCAL}: incomplete waveform")
     try:
-        samples: NDArray[np.float32] = wav.squeeze(0).cpu().numpy()
+        samples = wav.squeeze(0).cpu().numpy()
     except (AttributeError, TypeError, ValueError):
         raise ResultError(f"{_LOCAL}: malformed waveform") from None
-    if samples.dtype != np.float32 or samples.shape != (count * 7680,):
+    if (
+        not _is_array(samples)
+        or np.ma.isMaskedArray(samples)
+        or samples.dtype != np.float32
+        or samples.shape != (count * 7680,)
+    ):
         raise ResultError(f"{_LOCAL}: unexpected waveform format")
     return samples
 

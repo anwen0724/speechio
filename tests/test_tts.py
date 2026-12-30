@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -91,7 +92,7 @@ def test_malformed_response_is_not_an_execution_failure(tmp_path: Path, speaker)
         for response in [
             None,
             (),
-            (None, None, np.empty(1)),
+            (None, None, np.empty((1, 4, 64))),
             (None, None, None),
             (None, None, np.array(1)),
         ]:
@@ -99,6 +100,37 @@ def test_malformed_response_is_not_an_execution_failure(tmp_path: Path, speaker)
             with pytest.raises(ResultError):
                 synthesize("ok", model=instance)
             assert instance.state is State.READY
+        speaker.generate_with_prompt_cache = original
+        assert synthesize("ok", model=instance).frames == 7680
+
+
+@pytest.mark.parametrize("shape", [(1,), (1, 0, 64), (1, 4, 63), (1, 4, 64, 1)])
+def test_bad_generation_shape_with_valid_waveform(tmp_path: Path, speaker, shape) -> None:
+    original = speaker.generate_with_prompt_cache
+
+    def invalid(**kwargs):
+        wav, tokens, _ = original(**kwargs)
+        return wav, tokens, np.zeros(shape, dtype=np.float32)
+
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        speaker.generate_with_prompt_cache = invalid
+        with pytest.raises(ResultError):
+            synthesize("test", model=instance)
+        assert len(speaker.requests) == 1 and instance.state is State.READY
+        speaker.generate_with_prompt_cache = original
+        assert synthesize("ok", model=instance).frames == 7680
+
+
+def test_invalid_converted_waveform_is_recoverable(tmp_path: Path, speaker) -> None:
+    original = speaker.generate_with_prompt_cache
+    wav = Mock(shape=(1, 7680))
+    wav.squeeze.return_value.cpu.return_value.numpy.return_value = None
+    invalid = Mock(return_value=(wav, None, np.zeros((1, 4, 64), dtype=np.float32)))
+    with LocalModel(MODEL, tmp_path).open() as instance:
+        speaker.generate_with_prompt_cache = invalid
+        with pytest.raises(ResultError):
+            synthesize("test", model=instance)
+        assert invalid.call_count == 1 and instance.state is State.READY
         speaker.generate_with_prompt_cache = original
         assert synthesize("ok", model=instance).frames == 7680
 
